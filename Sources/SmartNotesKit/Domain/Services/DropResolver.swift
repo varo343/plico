@@ -62,6 +62,40 @@ public enum DropResolver {
         return 0
     }
 
+    // MARK: Several rows dragged together
+
+    /// Like `target(pointerY:frames:dragged:)`, for rows dragged together:
+    /// none of them is a target, and a drop that leaves them where they are is nil.
+    public static func target(pointerY y: CGFloat, frames: [(id: UUID, frame: CGRect)], dragged: [UUID]) -> Target? {
+        let ids = Set(dragged)
+        guard let target = insertion(pointerY: y, frames: frames.filter { !ids.contains($0.id) }) else { return nil }
+        let order = frames.map(\.id)
+        return finalOrder(order, dragged: dragged, target: target) == order ? nil : target
+    }
+
+    /// `order` once the dragged rows (those of them in it) are dropped on `target`.
+    public static func finalOrder(_ order: [UUID], dragged: [UUID], target: Target?) -> [UUID] {
+        let ids = Set(dragged)
+        guard let target, !ids.contains(target.id) else { return order }
+        var others = order.filter { !ids.contains($0) }
+        guard let to = others.firstIndex(of: target.id) else { return order }
+        others.insert(contentsOf: order.filter(ids.contains), at: target.placeAfter ? to + 1 : to)
+        return others
+    }
+
+    /// Live preview for rows dragged together: the rows they pass slide by
+    /// `gap` (the dragged rows' height plus spacing); the dragged ones get 0.
+    public static func previewOffset(of id: UUID, order: [UUID], dragged: [UUID], target: Target?, gap: CGFloat) -> CGFloat {
+        let ids = Set(dragged)
+        let count = order.filter(ids.contains).count
+        guard count > 0, !ids.contains(id), let index = order.firstIndex(of: id) else { return 0 }
+        let final = finalOrder(order, dragged: dragged, target: target)
+        guard let newIndex = final.firstIndex(of: id) else { return 0 }
+        let aboveBefore = order[..<index].filter(ids.contains).count
+        let aboveAfter = final[..<newIndex].filter(ids.contains).count
+        return CGFloat(aboveAfter - aboveBefore) / CGFloat(count) * gap
+    }
+
     private static func changesOrder(_ target: Target, frames ids: [UUID], dragged: UUID) -> Bool {
         guard let from = ids.firstIndex(of: dragged), let to = ids.firstIndex(of: target.id) else { return false }
         // "After the row just above" or "before the row just below" is where it already is.

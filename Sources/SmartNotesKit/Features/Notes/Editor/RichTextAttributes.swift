@@ -35,13 +35,13 @@ struct BlockTextStyle: Equatable {
         case .heading2: (baseSize, weight) = (body + 4, .semibold)
         case .heading3: (baseSize, weight) = (body + 1, .semibold)
         // A picture's caption: small and quiet under it.
-        case .image: (baseSize, weight) = (body - 2, .regular)
+        case .image, .table: (baseSize, weight) = (body - 2, .regular)
         default: (baseSize, weight) = (body, .regular)
         }
         family = defaults.fontFamily
         // Body 16/25 per the design spec; headings a little tighter.
         lineHeight = (baseSize * (type == .paragraph || type.isListLike || type == .quote ? 1.5625 : 1.3)).rounded()
-        isMuted = (type == .checklistItem && isChecked) || type == .image
+        isMuted = (type == .checklistItem && isChecked) || type.isMedia
     }
 }
 

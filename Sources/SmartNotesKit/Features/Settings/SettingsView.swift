@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 public enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, editor, outlook, data
+    case general, editor, integrations, data
 
     public var id: String { rawValue }
 
@@ -10,7 +10,7 @@ public enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general: "General"
         case .editor: "Editor"
-        case .outlook: "Outlook"
+        case .integrations: "Integrations"
         case .data: "Data"
         }
     }
@@ -19,185 +19,296 @@ public enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general: "gearshape"
         case .editor: "textformat"
-        case .outlook: "envelope"
+        case .integrations: "puzzlepiece.extension"
         case .data: "externaldrive"
         }
     }
+}
 
-    var subtitle: String {
+/// The services Plico connects to, each with its own page under Integrations.
+public enum Integration: String, CaseIterable, Identifiable {
+    case azureDevOps, outlook, supabase
+
+    public var id: String { rawValue }
+
+    var title: String {
         switch self {
-        case .general: "Appearance"
-        case .editor: "Default font and size"
-        case .outlook: "Connect and choose what to show"
-        case .data: "Export, storage, delete"
+        case .azureDevOps: "Azure DevOps"
+        case .outlook: "Outlook"
+        case .supabase: "Supabase"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .azureDevOps: "Your User Stories, in Mentions."
+        case .outlook: "Emails that mention you, in Mentions."
+        case .supabase: "Share notes and see who's in them."
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .azureDevOps: "checklist"
+        case .outlook: "envelope"
+        case .supabase: "person.2"
         }
     }
 }
 
-/// Settings categories, shown in the list column like any other section.
-struct SettingsPaneList: View {
-    @Binding var selection: SettingsPane
+/// Settings, in a sheet over the window: the categories on the left, the
+/// chosen one on the right. Esc or the close button puts it away.
+struct SettingsSheet: View {
+    @Bindable var app: AppModel
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(SettingsPane.allCases) { pane in
-                Button { selection = pane } label: {
-                    HStack(spacing: SNSpacing.s) {
-                        Image(systemName: pane.symbol).font(.system(size: 14)).frame(width: 22)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(pane.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(SNColor.textPrimary)
-                            Text(pane.subtitle).font(.system(size: 11.5)).foregroundStyle(SNColor.textSecondary)
-                        }
-                        Spacer()
-                    }
-                    .padding(.horizontal, SNSpacing.s)
-                    .padding(.vertical, 9)
-                    .background {
-                        let shape = RoundedRectangle(cornerRadius: SNRadius.standard)
-                        // The hover highlight is the list's (`glidingHover`), under this card.
-                        shape.fill(SNColor.card)
-                            .overlay(shape.strokeBorder(SNColor.borderSubtle, lineWidth: 1))
-                            .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
-                            .opacity(selection == pane ? 1 : 0)
-                    }
-                    .contentShape(Rectangle())
+        HStack(spacing: 0) {
+            sidebar
+            Rectangle().fill(SNColor.borderSubtle).frame(width: 1)
+            VStack(spacing: 0) {
+                header
+                ScrollView {
+                    page
+                        .padding(.horizontal, 28)
+                        .padding(.bottom, 28)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .buttonStyle(.plain)
-                .glidingHoverRow(pane)
-                .accessibilityAddTraits(selection == pane ? .isSelected : [])
+                .id(app.settingsPane.rawValue + (app.openIntegration?.rawValue ?? ""))
+                .transition(.opacity)
             }
-            .padding(.horizontal, SNSpacing.xs)
+            .background(SNColor.card)
+        }
+        .frame(width: 780, height: 580)
+        .snAnimation(SNMotion.snappy, value: app.settingsPane)
+        .snAnimation(SNMotion.snappy, value: app.openIntegration)
+        .background {
+            Button("Close") { dismiss() }.keyboardShortcut(.cancelAction).hidden()
+        }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text("Settings")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(SNColor.textSecondary)
+                .padding(.horizontal, 10)
+                .padding(.top, 22)
+                .padding(.bottom, SNSpacing.xs)
+            ForEach(SettingsPane.allCases) { pane in
+                SettingsSidebarRow(pane: pane, isSelected: app.settingsPane == pane) {
+                    app.settingsPane = pane
+                    app.openIntegration = nil
+                }
+            }
             Spacer()
         }
-        .glidingHover()
+        .padding(.horizontal, 10)
+        .frame(width: 196)
+        .background(SNColor.sidebar)
+    }
+
+    private var header: some View {
+        HStack(spacing: SNSpacing.xs) {
+            if let integration = app.openIntegration, app.settingsPane == .integrations {
+                Button { app.openIntegration = nil } label: {
+                    HStack(spacing: 3) {
+                        MotionIcon(symbol: "chevron.left", size: 11, weight: .semibold)
+                        Text("Integrations")
+                    }
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(SNColor.textSecondary)
+                    .padding(.horizontal, 6)
+                }
+                .buttonStyle(SNIconButtonStyle(shape: .capsule, size: CGSize(width: 0, height: 26)))
+                .accessibilityLabel("Back to Integrations")
+                Text(integration.title).font(SNFont.section).foregroundStyle(SNColor.textPrimary)
+            } else {
+                Text(app.settingsPane.title).font(SNFont.section).foregroundStyle(SNColor.textPrimary)
+            }
+            Spacer()
+            Button { dismiss() } label: { MotionIcon(symbol: "xmark", size: 11, weight: .bold) }
+                .buttonStyle(SNIconButtonStyle(shape: .capsule, size: CGSize(width: 26, height: 26)))
+                .hoverLabel("Close (Esc)")
+                .accessibilityLabel("Close Settings")
+        }
+        .padding(.leading, app.openIntegration != nil && app.settingsPane == .integrations ? 20 : 28)
+        .padding(.trailing, 16)
+        .frame(height: 64)
+    }
+
+    @ViewBuilder private var page: some View {
+        switch app.settingsPane {
+        case .general: GeneralSettings(settings: app.settings)
+        case .editor: EditorSettings(settings: app.settings)
+        case .data: DataSettings(app: app)
+        case .integrations:
+            switch app.openIntegration {
+            case nil: IntegrationsList(app: app)
+            case .azureDevOps?:
+                AzureDevOpsSettings(workItems: app.workItems) {
+                    app.destination = .mentions
+                    dismiss()
+                }
+            case .outlook?: OutlookSettings(outlook: app.outlook)
+            case .supabase?: CloudSettings(cloud: app.cloud)
+            }
+        }
     }
 }
 
-/// The selected settings pane, shown in the note card.
-struct SettingsPaneView: View {
-    let app: AppModel
+private struct SettingsSidebarRow: View {
     let pane: SettingsPane
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var isHovered = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: SNSpacing.l) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(pane.title).font(SNFont.title).foregroundStyle(SNColor.textPrimary)
-                    Text(pane.subtitle).font(.system(size: 13)).foregroundStyle(SNColor.textSecondary)
-                }
-                switch pane {
-                case .general: GeneralSettings(settings: app.settings)
-                case .editor: EditorSettings(settings: app.settings)
-                case .outlook: OutlookSettings(outlook: app.outlook)
-                case .data: DataSettings(app: app)
+        Button(action: action) {
+            HStack(spacing: 9) {
+                MotionIcon(symbol: pane.symbol, size: 13, weight: isSelected ? .semibold : .regular)
+                    .frame(width: 18)
+                Text(pane.title).font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(isSelected ? SNColor.textPrimary : SNColor.textSecondary)
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background {
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(SNColor.borderSubtle.opacity(isSelected ? 0.65 : isHovered ? 0.3 : 0))
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 7))
+            .snHoverPulseSource()
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .snAnimation(SNMotion.hover, value: isHovered)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// Every connection to another service, each opening its own page.
+private struct IntegrationsList: View {
+    let app: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Integration.allCases) { integration in
+                IntegrationRow(integration: integration, status: status(of: integration)) {
+                    app.openIntegration = integration
                 }
             }
-            .frame(maxWidth: 620, alignment: .leading)
-            .padding(.horizontal, SNSpacing.xl + SNSpacing.xs)
-            .padding(.top, SNSpacing.xxs)
-            .padding(.bottom, SNSpacing.xl)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Text("Plico only reads Azure DevOps and Outlook. It never changes a work item or an email.")
+                .font(.system(size: 11.5)).foregroundStyle(SNColor.textSecondary)
+                .padding(.top, SNSpacing.m)
         }
-        .id(pane)
-        .transition(.opacity)
+    }
+
+    private func status(of integration: Integration) -> (text: String, isOn: Bool) {
+        switch integration {
+        case .azureDevOps:
+            if let organization = app.workItems.organization, app.workItems.isConnected { return ("Connected · \(organization.name)", true) }
+            return app.outlook.showsWorkItems ? ("Through /storie", true) : ("Not connected", false)
+        case .outlook:
+            if let account = app.outlook.account { return ("Connected · \(account.address)", true) }
+            return app.outlook.showsFolderMentions ? ("Through /menzioni", true) : ("Not connected", false)
+        case .supabase:
+            if let account = app.cloud.account { return ("Signed in · \(account.author.name)", true) }
+            return app.cloud.isConfigured ? ("Set up, not signed in", false) : ("Not set up", false)
+        }
+    }
+}
+
+private struct IntegrationRow: View {
+    let integration: Integration
+    let status: (text: String, isOn: Bool)
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: SNSpacing.s) {
+                MotionIcon(symbol: integration.symbol, size: 15)
+                    .foregroundStyle(SNColor.textPrimary)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(integration.title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(SNColor.textPrimary)
+                    Text(integration.summary).font(.system(size: 11.5)).foregroundStyle(SNColor.textSecondary)
+                }
+                Spacer(minLength: SNSpacing.m)
+                HStack(spacing: 6) {
+                    Circle().fill(status.isOn ? SNColor.accentMint : SNColor.borderSubtle).frame(width: 7, height: 7)
+                    Text(status.text).font(.system(size: 12)).foregroundStyle(SNColor.textSecondary).lineLimit(1)
+                }
+                MotionIcon(symbol: "chevron.right", size: 11, weight: .semibold)
+                    .foregroundStyle(SNColor.textSecondary)
+                    .offset(x: isHovered ? 2 : 0)
+            }
+            .padding(.vertical, 14)
+            .padding(.horizontal, 8)
+            .background(RoundedRectangle(cornerRadius: 8).fill(SNColor.borderSubtle.opacity(isHovered ? 0.3 : 0)))
+            .contentShape(Rectangle())
+            .snHoverPulseSource()
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, -8)
+        .overlay(alignment: .bottom) { Rectangle().fill(SNColor.borderSubtle).frame(height: 1) }
+        .onHover { isHovered = $0 }
+        .snAnimation(SNMotion.hover, value: isHovered)
+        .accessibilityLabel("\(integration.title), \(status.text)")
     }
 }
 
 // MARK: - Building blocks
 
-/// A titled group of settings in a soft rounded container.
+/// A group of settings, with a hairline under it and no box around it.
 private struct SettingsGroup<Content: View>: View {
-    let title: String
+    var title = ""
     var footnote: String?
-    var tint: Color? = nil
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: SNSpacing.xs) {
-            Text(title.uppercased())
-                .font(.system(size: 10.5, weight: .semibold))
-                .tracking(0.6)
-                .foregroundStyle(SNColor.textSecondary)
-                .padding(.leading, 4)
-            VStack(alignment: .leading, spacing: 0) { content }
-                .padding(SNSpacing.s)
-                .background((tint ?? SNColor.canvas), in: RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(SNColor.borderSubtle, lineWidth: 1))
+        VStack(alignment: .leading, spacing: SNSpacing.s) {
+            if !title.isEmpty {
+                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(SNColor.textPrimary)
+            }
+            VStack(alignment: .leading, spacing: SNSpacing.s) { content }
             if let footnote {
-                Text(footnote).font(.system(size: 11.5)).foregroundStyle(SNColor.textSecondary).padding(.leading, 4)
+                Text(footnote).font(.system(size: 11.5)).foregroundStyle(SNColor.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .padding(.top, 6)
+        .padding(.bottom, 20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottom) { SettingsDivider() }
+        .padding(.bottom, 18)
     }
 }
 
-/// Row with a tinted icon tile, a title, a description and a trailing control.
+private struct SettingsDivider: View {
+    var body: some View { Rectangle().fill(SNColor.borderSubtle).frame(height: 1) }
+}
+
+/// A setting: what it is on the left, its control on the right.
 private struct SettingsRow<Trailing: View>: View {
-    let icon: String
-    var tint: Color = SNColor.accentMint
     let title: String
     let subtitle: String
     @ViewBuilder let trailing: Trailing
 
     var body: some View {
-        HStack(spacing: SNSpacing.s) {
-            Image(systemName: icon)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(SNColor.textPrimary)
-                .frame(width: 30, height: 30)
-                .background(OrganicBlobShape().fill(tint))
+        HStack(spacing: SNSpacing.m) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(SNColor.textPrimary)
-                Text(subtitle).font(.system(size: 11.5)).foregroundStyle(SNColor.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(SNColor.textPrimary)
+                if !subtitle.isEmpty {
+                    Text(subtitle).font(.system(size: 11.5)).foregroundStyle(SNColor.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            Spacer(minLength: SNSpacing.s)
+            Spacer(minLength: SNSpacing.m)
             trailing
         }
-        .padding(.vertical, 4)
-    }
-}
-
-/// Selectable tile with hover lift and an animated selection ring.
-private struct ChoiceTile<Content: View>: View {
-    let title: String
-    let isSelected: Bool
-    let action: () -> Void
-    @ViewBuilder let content: Content
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: SNSpacing.xs) {
-                content
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 64)
-                    .background(SNColor.card, in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10)
-                            .strokeBorder(isSelected ? SNColor.focusRing : SNColor.borderSubtle, lineWidth: isSelected ? 2 : 1)
-                    )
-                    .overlay(alignment: .topTrailing) {
-                        if isSelected {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 14))
-                                .foregroundStyle(SNColor.focusRing, SNColor.card)
-                                .padding(5)
-                                .transition(.scale.combined(with: .opacity))
-                        }
-                    }
-                    .scaleEffect(isHovered ? 1.03 : 1)
-                Text(title)
-                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? SNColor.textPrimary : SNColor.textSecondary)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(TilePressStyle())
-        .onHover { isHovered = $0 }
-        .snAnimation(SNMotion.snappy, value: isSelected)
-        .snAnimation(SNMotion.hover, value: isHovered)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -251,56 +362,15 @@ struct GeneralSettings: View {
     let settings: SettingsModel
 
     var body: some View {
-        SettingsGroup(title: "Appearance", footnote: "System follows your Mac's light or dark setting.") {
-            HStack(spacing: SNSpacing.s) {
-                ForEach(AppearancePreference.allCases, id: \.self) { option in
-                    ChoiceTile(title: option.title, isSelected: settings.settings.appearance == option,
-                               action: { settings.update { $0.appearance = option } }) {
-                        ThemePreview(option: option)
-                    }
-                }
+        SettingsGroup(title: "Appearance") {
+            SettingsRow(title: "Theme", subtitle: "System follows your Mac's light or dark setting.") {
+                SNSegmented(
+                    options: AppearancePreference.allCases,
+                    selection: Binding(get: { settings.settings.appearance }, set: { value in settings.update { $0.appearance = value } }),
+                    label: { $0.title }
+                )
             }
         }
-    }
-}
-
-/// Miniature window used by the appearance tiles.
-private struct ThemePreview: View {
-    let option: AppearancePreference
-
-    var body: some View {
-        switch option {
-        case .light: window(dark: false)
-        case .dark: window(dark: true)
-        case .system:
-            ZStack {
-                window(dark: false)
-                window(dark: true).mask(HStack(spacing: 0) { Color.clear; Color.black })
-            }
-        }
-    }
-
-    private func window(dark: Bool) -> some View {
-        let background = dark ? Color(red: 0.16, green: 0.15, blue: 0.13) : Color(red: 0.94, green: 0.92, blue: 0.89)
-        let card = dark ? Color(red: 0.21, green: 0.2, blue: 0.18) : Color(red: 1, green: 1, blue: 0.98)
-        let line = dark ? Color.white.opacity(0.35) : Color.black.opacity(0.25)
-        return HStack(spacing: 4) {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(0..<3, id: \.self) { _ in Capsule().fill(line).frame(width: 18, height: 3) }
-            }
-            .frame(width: 26)
-            VStack(alignment: .leading, spacing: 4) {
-                Capsule().fill(line).frame(width: 34, height: 4)
-                Capsule().fill(line.opacity(0.6)).frame(width: 44, height: 3)
-                Capsule().fill(line.opacity(0.6)).frame(width: 30, height: 3)
-            }
-            .padding(6)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(card, in: RoundedRectangle(cornerRadius: 4))
-        }
-        .padding(5)
-        .frame(width: 104, height: 56)
-        .background(background, in: RoundedRectangle(cornerRadius: 7))
     }
 }
 
@@ -308,27 +378,24 @@ struct EditorSettings: View {
     let settings: SettingsModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: SNSpacing.l) {
-            SettingsGroup(title: "Font") {
-                HStack(spacing: SNSpacing.s) {
-                    ForEach(FontFamilyPreset.allCases, id: \.self) { family in
-                        ChoiceTile(title: family.menuTitle, isSelected: settings.settings.defaultFontFamily == family,
-                                   action: { settings.update { $0.defaultFontFamily = family } }) {
-                            Text("Aa")
-                                .font(Font(RichTextAttributes.font(family: family, size: 24, weight: .medium, italic: false)))
-                                .foregroundStyle(SNColor.textPrimary)
-                        }
-                    }
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsGroup(title: "Text", footnote: "Applies to text without its own font or size. Formatting you set on text is kept.") {
+                SettingsRow(title: "Font", subtitle: "") {
+                    SNSegmented(
+                        options: FontFamilyPreset.allCases,
+                        selection: Binding(get: { settings.settings.defaultFontFamily }, set: { value in settings.update { $0.defaultFontFamily = value } }),
+                        label: { $0.menuTitle }
+                    )
+                }
+                SettingsRow(title: "Size", subtitle: "") {
+                    SNSegmented(
+                        options: FontSizePreset.allCases,
+                        selection: Binding(get: { settings.settings.defaultFontSize }, set: { value in settings.update { $0.defaultFontSize = value } }),
+                        label: { "\($0.rawValue)" }
+                    )
                 }
             }
-            SettingsGroup(title: "Text size") {
-                SNSegmented(
-                    options: FontSizePreset.allCases,
-                    selection: Binding(get: { settings.settings.defaultFontSize }, set: { value in settings.update { $0.defaultFontSize = value } }),
-                    label: { "\($0.rawValue)" }
-                )
-            }
-            SettingsGroup(title: "Preview", footnote: "Applies to text without its own font or size. Formatting you set on text is kept.") {
+            SettingsGroup(title: "Preview") {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Weekend plans")
                         .font(Font(RichTextAttributes.font(family: settings.settings.defaultFontFamily,
@@ -340,10 +407,254 @@ struct EditorSettings: View {
                 }
                 .foregroundStyle(SNColor.textPrimary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(SNSpacing.m)
-                .background(SNColor.card, in: RoundedRectangle(cornerRadius: 10))
                 .snAnimation(SNMotion.snappy, value: settings.settings.defaultFontSize)
             }
+        }
+    }
+}
+
+/// Plico Cloud: the Supabase project, the account, how syncing is going.
+struct CloudSettings: View {
+    let cloud: CloudModel
+    @State private var address = ""
+    @State private var key = ""
+    @State private var name = ""
+    @State private var addressIsValid = true
+    @State private var copiedScript = false
+
+    private var projectFields: some View {
+        VStack(alignment: .leading, spacing: SNSpacing.s) {
+            LabeledField(title: "Project URL", placeholder: "https://your-project.supabase.co", text: $address, isValid: addressIsValid)
+            LabeledField(title: "Publishable key", placeholder: "sb_publishable_…", text: $key, isValid: addressIsValid)
+            if !addressIsValid {
+                Text("That doesn't look like a project URL (https://….supabase.co) and key.")
+                    .font(.system(size: 11.5)).foregroundStyle(SNColor.destructive)
+            }
+        }
+    }
+
+    private func connectButton(_ title: String) -> some View {
+        Button(title) { addressIsValid = cloud.configure(address: address, key: key) }
+            .buttonStyle(SNCapsuleButtonStyle())
+            .disabled(address.isEmpty || key.isEmpty
+                      || (cloud.configuration?.projectURL.absoluteString == address && cloud.configuration?.publishableKey == key))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if cloud.isConfigured {
+                SettingsGroup(title: "Project", footnote: "Everyone you share notes with connects to this same project.") {
+                    VStack(alignment: .leading, spacing: SNSpacing.s) {
+                        projectFields
+                        HStack {
+                            Button("Disconnect") { cloud.removeConfiguration(); address = ""; key = "" }
+                                .buttonStyle(SNCapsuleButtonStyle(isDestructive: true))
+                            Spacer()
+                            connectButton("Save")
+                        }
+                    }
+                }
+            } else {
+                SettingsGroup(title: "Set up sharing", footnote: "Takes about five minutes, once. Supabase's free plan is enough.") {
+                    VStack(alignment: .leading, spacing: SNSpacing.m) {
+                        SetupStep(number: 1, title: "Create a free Supabase project",
+                                  detail: "Sign up at supabase.com and choose New Project. Any name and region will do.") {
+                            Button("Open Supabase") { NSWorkspace.shared.open(URL(string: "https://supabase.com/dashboard/new")!) }
+                                .buttonStyle(SNCapsuleButtonStyle())
+                        }
+                        SetupStep(number: 2, title: "Prepare it for Plico",
+                                  detail: "Copy the setup script. In your project, open SQL Editor, paste it and press Run.") {
+                            Button(copiedScript ? "Copied" : "Copy Setup Script") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(CloudSetupScript.sql, forType: .string)
+                                copiedScript = true
+                            }
+                            .buttonStyle(SNCapsuleButtonStyle())
+                        }
+                        SetupStep(number: 3, title: "Connect Plico",
+                                  detail: "On your project's home page, click Connect: copy the Project URL and the publishable key here.") {
+                            EmptyView()
+                        }
+                        VStack(alignment: .leading, spacing: SNSpacing.s) {
+                            projectFields
+                            HStack {
+                                Spacer()
+                                connectButton("Connect")
+                            }
+                        }
+                        .padding(.leading, 36)
+                        SetupStep(number: 4, title: "Invite people",
+                                  detail: "Send them the same URL and key. They connect here and make their own account; then use Share at the top of any note.") {
+                            EmptyView()
+                        }
+                    }
+                }
+            }
+            if cloud.isConfigured {
+                SettingsGroup(title: "Account") {
+                    if let account = cloud.account {
+                        VStack(alignment: .leading, spacing: SNSpacing.s) {
+                            HStack(spacing: SNSpacing.s) {
+                                CollaboratorAvatar(name: account.author.name, seed: account.id, size: 30)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(account.author.name).font(.system(size: 13.5, weight: .semibold))
+                                    Text(account.email).font(.system(size: 11.5)).foregroundStyle(SNColor.textSecondary)
+                                }
+                                Spacer()
+                                Button("Sign Out") { cloud.signOut() }
+                                    .buttonStyle(SNCapsuleButtonStyle())
+                            }
+                            HStack(spacing: SNSpacing.xs) {
+                                LabeledField(title: "Name others see", placeholder: "Your name", text: $name, isValid: true, isMonospaced: false)
+                                Button("Save") { Task { await cloud.setDisplayName(name) } }
+                                    .buttonStyle(SNCapsuleButtonStyle())
+                                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || name == account.displayName)
+                                    .padding(.top, 15)
+                            }
+                        }
+                        .foregroundStyle(SNColor.textPrimary)
+                        .onAppear { name = account.displayName }
+                    } else {
+                        CloudSignInForm(cloud: cloud)
+                            .foregroundStyle(SNColor.textPrimary)
+                    }
+                }
+            }
+            if cloud.isSignedIn {
+                SettingsGroup(title: "Shared notes") {
+                    SettingsRow(title: cloud.sharedNoteIDs.isEmpty ? "No shared notes yet" : "\(cloud.sharedNoteIDs.count) shared \(cloud.sharedNoteIDs.count == 1 ? "note" : "notes")",
+                                subtitle: cloud.syncError ?? cloud.lastSyncAt.map { "Checked \($0.formatted(.relative(presentation: .named))). Plico checks every minute, and at once when someone saves a note you have open." }
+                                    ?? "Share a note from the Share button at the top of it.") {
+                        Button("Check Now") { cloud.syncNow() }
+                            .buttonStyle(SNCapsuleButtonStyle())
+                    }
+                }
+            }
+        }
+        .onAppear {
+            address = cloud.configuration?.projectURL.absoluteString ?? ""
+            key = cloud.configuration?.publishableKey ?? ""
+        }
+    }
+}
+
+/// Azure DevOps: connect with a personal access token, then your User
+/// Stories show in Mentions. You make notes of the ones you want there.
+struct AzureDevOpsSettings: View {
+    let workItems: WorkItemsModel
+    let showMentions: () -> Void
+    @State private var organization = ""
+    @State private var token = ""
+    @State private var problem: String?
+    @State private var isConnecting = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let identity = workItems.identity, let organization = workItems.organization {
+                SettingsGroup(title: "Connected", footnote: "Plico only reads Azure DevOps. It never changes a work item.") {
+                    VStack(alignment: .leading, spacing: SNSpacing.s) {
+                        SettingsRow(title: identity.displayName.isEmpty ? organization.name : identity.displayName,
+                                    subtitle: "\(organization.name) · \(statusText)") {
+                            Button("Check Now") { Task { await workItems.refresh() } }
+                                .buttonStyle(SNCapsuleButtonStyle())
+                                .disabled(workItems.status == .syncing)
+                        }
+                        if case .failed(let message) = workItems.status {
+                            Text(message).font(.system(size: 11.5)).foregroundStyle(SNColor.destructive)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        HStack {
+                            Button("Show in Mentions", action: showMentions).buttonStyle(SNCapsuleButtonStyle())
+                            Spacer()
+                            Button("Disconnect") { workItems.disconnect() }
+                                .buttonStyle(SNCapsuleButtonStyle(isDestructive: true))
+                        }
+                    }
+                }
+            } else {
+                SettingsGroup(title: "Connect Azure DevOps",
+                              footnote: "Plico checks every ten minutes for the User Stories assigned to you or that @mention you.") {
+                    VStack(alignment: .leading, spacing: SNSpacing.m) {
+                        SetupStep(number: 1, title: "Make a personal access token",
+                                  detail: "In Azure DevOps: User settings ▸ Personal access tokens ▸ New Token. Organization: yours, not \"All accessible organizations\" (those stop working in January 2027). Scopes: Work Items, Read. Copy it.") {
+                            Button("Open Azure DevOps") {
+                                let page = AzureDevOpsOrganization(organization)?.tokensPage ?? URL(string: "https://dev.azure.com")!
+                                NSWorkspace.shared.open(page)
+                            }
+                            .buttonStyle(SNCapsuleButtonStyle())
+                        }
+                        SetupStep(number: 2, title: "Paste it here",
+                                  detail: "With your organization's address, then press Connect. The token stays in your Mac's Keychain.") {
+                            EmptyView()
+                        }
+                        VStack(alignment: .leading, spacing: SNSpacing.s) {
+                            LabeledField(title: "Organization", placeholder: "https://dev.azure.com/your-org", text: $organization)
+                            LabeledField(title: "Personal access token", placeholder: "Paste the token", text: $token, isSecure: true)
+                            if let problem {
+                                Text(problem).font(.system(size: 11.5)).foregroundStyle(SNColor.destructive)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            HStack {
+                                Spacer()
+                                Button(isConnecting ? "Connecting…" : "Connect") {
+                                    isConnecting = true
+                                    Task {
+                                        problem = await workItems.connect(organization: organization, token: token)
+                                        isConnecting = false
+                                        if problem == nil { token = "" }
+                                    }
+                                }
+                                .buttonStyle(SNCapsuleButtonStyle())
+                                .disabled(organization.isEmpty || token.isEmpty || isConnecting)
+                            }
+                        }
+                        .padding(.leading, 36)
+                    }
+                }
+                SettingsGroup(title: "Without a token",
+                              footnote: "It uses your usual Microsoft sign-in, in the browser, through Azure DevOps' own MCP server.") {
+                    SettingsRow(title: "Run /storie in Claude Code",
+                                subtitle: "In the Plico folder. The User Stories it finds come to Mentions too.") {
+                        EmptyView()
+                    }
+                }
+            }
+        }
+    }
+
+    private var statusText: String {
+        switch workItems.status {
+        case .syncing, .connecting: return "checking…"
+        case .offline: return "offline"
+        case .failed: return "couldn't check"
+        default:
+            guard let checked = workItems.lastCheckAt else { return "not checked yet" }
+            return "checked \(checked.formatted(.relative(presentation: .named)))"
+        }
+    }
+}
+
+/// One numbered step of setting up sharing, with its action on the right.
+private struct SetupStep<Action: View>: View {
+    let number: Int
+    let title: String
+    let detail: String
+    @ViewBuilder let action: Action
+
+    var body: some View {
+        HStack(alignment: .top, spacing: SNSpacing.s) {
+            Text("\(number)")
+                .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                .foregroundStyle(SNColor.textPrimary)
+                .frame(width: 24, height: 24)
+                .background(OrganicBlobShape().fill(SNColor.accentSun))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(SNColor.textPrimary)
+                Text(detail).font(.system(size: 12)).foregroundStyle(SNColor.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: SNSpacing.s)
+            action
         }
     }
 }
@@ -353,26 +664,24 @@ struct DataSettings: View {
     @State private var confirmDelete = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: SNSpacing.l) {
-            SettingsGroup(title: "Backup") {
-                SettingsRow(icon: "square.and.arrow.up", tint: SNColor.accentMint, title: "Export all notes",
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsGroup {
+                SettingsRow(title: "Export all notes",
                             subtitle: "A folder with notes.json (complete backup) and a Markdown file per note, Trash included.") {
                     Button("Export…") { app.exportAllNotes() }
                         .buttonStyle(SNCapsuleButtonStyle())
                 }
-            }
-            SettingsGroup(title: "Storage") {
-                SettingsRow(icon: "internaldrive", tint: SNColor.accentSun, title: "Stored on this Mac",
+                SettingsDivider().padding(.vertical, 4)
+                SettingsRow(title: "Stored on this Mac",
                             subtitle: app.dependencies.isInMemory
                                 ? "This session uses a temporary in-memory store (sample data)."
-                                : "Notes never leave this Mac unless you export them.") {
+                                : "Notes never leave this Mac unless you export or share them.") {
                     Button("Show in Finder") { app.revealStoreInFinder() }
                         .buttonStyle(SNCapsuleButtonStyle())
                         .disabled(app.dependencies.isInMemory)
                 }
-            }
-            SettingsGroup(title: "Danger zone", tint: SNColor.accentCoral.opacity(0.25)) {
-                SettingsRow(icon: "exclamationmark.triangle", tint: SNColor.accentCoral, title: "Delete all local data",
+                SettingsDivider().padding(.vertical, 4)
+                SettingsRow(title: "Delete all local data",
                             subtitle: "Permanently deletes every note, including Trash, and resets settings. Export first if you want a backup.") {
                     Button("Delete All…") { confirmDelete = true }
                         .buttonStyle(SNCapsuleButtonStyle(isDestructive: true))
@@ -405,10 +714,9 @@ struct OutlookSettings: View {
     @State private var confirmDisconnect = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: SNSpacing.l) {
+        VStack(alignment: .leading, spacing: 0) {
             SettingsGroup(title: "Connection") {
-                SettingsRow(icon: "envelope", tint: outlook.account == nil ? SNColor.borderSubtle : SNColor.accentMint,
-                            title: outlook.account?.address ?? "Not connected",
+                SettingsRow(title: outlook.account?.address ?? "Not connected",
                             subtitle: outlook.account == nil
                                 ? (outlook.configuration.isComplete ? "Ready to connect." : "Add your app registration below first.")
                                 : "Read-only. Plico never sends, deletes or changes email.") {
@@ -482,13 +790,17 @@ private struct LabeledField: View {
     let placeholder: String
     @Binding var text: String
     var isValid = true
+    var isMonospaced = true
+    var isSecure = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(SNColor.textSecondary)
-            TextField(placeholder, text: $text)
+            Group {
+                if isSecure { SecureField(placeholder, text: $text) } else { TextField(placeholder, text: $text) }
+            }
                 .textFieldStyle(.plain)
-                .font(.system(size: 12.5, design: .monospaced))
+                .font(.system(size: 12.5, design: isMonospaced ? .monospaced : .default))
                 .padding(.horizontal, 10)
                 .frame(height: 30)
                 .background(SNColor.card, in: RoundedRectangle(cornerRadius: 8))

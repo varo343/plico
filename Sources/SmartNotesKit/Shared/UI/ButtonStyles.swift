@@ -36,6 +36,7 @@ private struct SNIconButtonBody: View {
             .snPressEffect(configuration.isPressed, scale: 0.9)
             .snAnimation(SNMotion.hover, value: isHovered)
             .environment(\.snHoverPulse, pulse)
+            .environment(\.snHoverActive, isHovered)
             .onHover { inside in
                 isHovered = inside && isEnabled
                 if inside { pulse += 1 }
@@ -93,6 +94,7 @@ private struct SNCapsuleButtonBody: View {
             .snPressEffect(configuration.isPressed)
             .snAnimation(SNMotion.hover, value: isHovered)
             .environment(\.snHoverPulse, pulse)
+            .environment(\.snHoverActive, isHovered)
             .onHover { inside in
                 isHovered = inside && isEnabled
                 if inside { pulse += 1 }
@@ -110,6 +112,7 @@ struct HoverLabel: ViewModifier {
     @State private var controller = FloatingPanelController()
     @State private var showTask: Task<Void, Never>?
     @State private var isHovering = false
+    @Environment(\.snPopsUp) private var popsUp
 
     func body(content: Content) -> some View {
         content
@@ -137,7 +140,7 @@ struct HoverLabel: ViewModifier {
     private func show() {
         guard let window = anchor.view?.window, let rect = anchor.screenRect, window.isVisible else { return }
         controller.show(TooltipBubble(text: text), below: rect, in: window, acceptsKey: false,
-                        centered: true, preferAbove: edge == .top, passesClicksThrough: true)
+                        centered: true, preferAbove: edge == .top || popsUp, passesClicksThrough: true)
     }
 }
 

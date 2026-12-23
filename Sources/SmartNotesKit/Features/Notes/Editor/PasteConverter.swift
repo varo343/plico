@@ -8,15 +8,18 @@ extension NSPasteboard.PasteboardType {
     static let smartNotesBlocks = NSPasteboard.PasteboardType("local.smartnotes.blocks")
 }
 
-/// Writing whole blocks to a pasteboard: a lossless copy for Plico plus
-/// readable plain text for other apps.
+/// Writing whole blocks to a pasteboard: a lossless copy for Plico, HTML for
+/// rich editors (Teams, Outlook, Mail: tables and pictures included) and
+/// readable plain text for everything else. `rich: false` leaves the HTML out,
+/// for "Copy as Markdown", so the Markdown source is what other apps paste.
 @MainActor
 enum BlockClipboard {
-    static func write(_ paragraphs: [PastedParagraph], to pasteboard: NSPasteboard = .general) {
+    static func write(_ paragraphs: [PastedParagraph], rich: Bool = true, to pasteboard: NSPasteboard = .general) {
         guard !paragraphs.isEmpty else { return }
         pasteboard.clearContents()
-        pasteboard.declareTypes([.string, .smartNotesBlocks], owner: nil)
+        pasteboard.declareTypes([.string, .smartNotesBlocks] + (rich ? [.html] : []), owner: nil)
         pasteboard.setString(BlockEditing.plainText(of: paragraphs), forType: .string)
+        if rich { pasteboard.setString(ClipboardHTML.html(of: paragraphs), forType: .html) }
         if let data = try? PasteConverter.encode(paragraphs) {
             pasteboard.setData(data, forType: .smartNotesBlocks)
         }
@@ -104,6 +107,11 @@ enum PasteConverter {
             if let link = namedLink(from: pasteboard, template: template) {
                 return [link]
             }
+            // A rendered table (a chat answer, a web page, Numbers, Excel): table blocks.
+            if let html = pasteboard.string(forType: .html),
+               let withTables = HTMLTables.paragraphs(html, convertOther: { paragraphs(fromHTML: $0) ?? [] }) {
+                return withTables
+            }
             if let rich = richParagraphs(from: pasteboard) {
                 // Code editors and Terminal put Markdown source on the pasteboard as
                 // RTF/HTML with only colours and fonts: read the Markdown instead.
@@ -161,16 +169,21 @@ enum PasteConverter {
            let attributed = NSAttributedString(rtf: data, documentAttributes: nil) {
             return paragraphs(from: attributed)
         }
-        if let html = pasteboard.string(forType: .html),
-           let data = HTMLSanitizer.sanitize(html).data(using: .utf8),
-           let attributed = try? NSAttributedString(
-               data: data,
-               options: [.documentType: NSAttributedString.DocumentType.html, .characterEncoding: String.Encoding.utf8.rawValue],
-               documentAttributes: nil
-           ) {
-            return paragraphs(from: attributed)
+        if let html = pasteboard.string(forType: .html) {
+            return paragraphs(fromHTML: html)
         }
         return nil
+    }
+
+    /// Sanitized HTML through the system importer (see `HTMLSanitizer`).
+    private static func paragraphs(fromHTML html: String) -> [PastedParagraph]? {
+        guard html.contains(where: { !$0.isWhitespace }), let data = HTMLSanitizer.sanitize(html).data(using: .utf8),
+              let attributed = try? NSAttributedString(
+                  data: data,
+                  options: [.documentType: NSAttributedString.DocumentType.html, .characterEncoding: String.Encoding.utf8.rawValue],
+                  documentAttributes: nil
+              ) else { return nil }
+        return paragraphs(from: attributed)
     }
 
     /// Any mark, link or non-paragraph kind.

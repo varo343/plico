@@ -49,9 +49,8 @@ struct SlashMenuView: View {
         let innerRadius = SNFloatingSurface<EmptyView>.radius - SNFloatingSurface<EmptyView>.padding
         return Button { model.applySlashCommand(command) } label: {
             HStack(spacing: SNSpacing.xs) {
-                Image(systemName: command.symbol)
+                SymbolGlyph(symbol: command.symbol, active: isHighlighted)
                     .font(.system(size: 12, weight: .medium))
-                    .iconMotion(for: command.symbol, on: isHighlighted)
                     .frame(width: 24, height: 22)
                     .background(SNColor.canvas, in: RoundedRectangle(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(SNColor.borderSubtle))

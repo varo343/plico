@@ -15,6 +15,13 @@ public enum SNColor {
     /// Soft, opaque yellow for badges (the strong yellow stays reserved for the FAB).
     public static let accentSun = dynamic(light: 0xFBE4AA, dark: 0x5F4B1F)
     public static let focusRing = dynamic(light: 0x755B21, dark: 0xF6D780)
+    /// Delete, Move to Trash, errors: a muted brick red, not the system's
+    /// signal red. AA for text on every surface it sits on: light 6.3:1 on
+    /// the card, 5.9:1 on the canvas, 4.5:1 under a menu's highlight; dark
+    /// 6.6:1, 7.8:1 and 4.8:1. (The system red reached 3.5:1 and 2.5:1 here.)
+    public static let destructive = dynamic(light: 0x9C4438, dark: 0xE8A193)
+    /// The "something new" dot. Same muted red: at least 3:1 against the switcher, as a mark must be.
+    public static let badge = destructive
     /// Near-black ink for outlines/icons on the yellow accent (both themes).
     public static let ink = dynamic(light: 0x1F1D1A, dark: 0x1F1D1A)
     /// Cartoon outline on neutral surfaces: ink in light mode, warm off-white in dark.

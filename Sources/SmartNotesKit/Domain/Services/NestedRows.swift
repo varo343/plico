@@ -110,6 +110,7 @@ extension BlockEditing {
         guard blockID != targetID,
               let index = note.blocks.firstIndex(where: { $0.id == blockID }),
               let targetIndex = note.blocks.firstIndex(where: { $0.id == targetID }),
+              note.blocks[targetIndex].type != .table,
               let rowText = nestedRow(note.blocks[index].detail, row) else { return nil }
         var note = note
         note.blocks[index].detail = removingNestedRow(note.blocks[index].detail, row)

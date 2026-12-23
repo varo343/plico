@@ -65,6 +65,8 @@ struct BlockTextView: NSViewRepresentable {
     /// This block's part of a multi-block selection, if any.
     var rangeHighlight: Range<Int>?
     var isRangeSelecting = false
+    /// The whole row is selected (its grip): the row shows it, not the text.
+    var isWholeRowSelected = false
     /// Edits a block's nested text: Return adds a line instead of a new block.
     var isNestedText = false
     /// Nested text: where each draggable row starts, so a grip can sit beside it.
@@ -84,11 +86,13 @@ struct BlockTextView: NSViewRepresentable {
         view.tracker = tracker
         tracker?.register(view, for: blockID)
         view.setRangeHighlight(rangeHighlight, isActive: isRangeSelecting)
+        view.isWholeRowSelected = isWholeRowSelected
         return view
     }
 
     func updateNSView(_ view: BlockNSTextView, context: Context) {
         context.coordinator.parent = self
+        view.isWholeRowSelected = isWholeRowSelected
         if content != context.coordinator.lastContent || style != context.coordinator.lastStyle {
             apply(to: view, coordinator: context.coordinator)
         }
@@ -269,6 +273,21 @@ final class BlockNSTextView: NSTextView {
     var isNestedText = false
     private var rangeHighlight: Range<Int>?
     private var hidesInsertionPoint = false
+    /// The row is selected as a whole: its grey row shows that, so the text's
+    /// own selection highlight is hidden.
+    var isWholeRowSelected = false {
+        didSet {
+            guard isWholeRowSelected != oldValue else { return }
+            if isWholeRowSelected {
+                standardSelectedTextAttributes = selectedTextAttributes
+                selectedTextAttributes = [.backgroundColor: NSColor.clear]
+            } else if let standard = standardSelectedTextAttributes {
+                selectedTextAttributes = standard
+            }
+            refreshRangeHighlight()
+        }
+    }
+    private var standardSelectedTextAttributes: [NSAttributedString.Key: Any]?
     /// Multi-block selection covering this block (owned by the model).
     private var rangeSelectionModel: NoteEditorModel? {
         tracker?.hasRangeSelection == true ? tracker?.model : nil
@@ -342,7 +361,7 @@ final class BlockNSTextView: NSTextView {
     func refreshRangeHighlight() {
         guard let layoutManager, let length = textStorage?.length else { return }
         layoutManager.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: length))
-        if let range = rangeHighlight, !range.isEmpty, range.lowerBound < length {
+        if !isWholeRowSelected, let range = rangeHighlight, !range.isEmpty, range.lowerBound < length {
             let clamped = NSRange(location: range.lowerBound, length: min(range.upperBound, length) - range.lowerBound)
             layoutManager.addTemporaryAttribute(.backgroundColor, value: NSColor.selectedTextBackgroundColor, forCharacterRange: clamped)
         }
@@ -460,12 +479,18 @@ final class BlockNSTextView: NSTextView {
 
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
-        // Moving the caret into another text field ends a multi-block selection;
-        // clicking a toolbar button (which keeps no focus) does not.
-        if resigned, tracker?.hasRangeSelection == true {
+        // Clicking a toolbar button (which keeps no focus) changes nothing here.
+        if resigned {
             DispatchQueue.main.async { [weak self] in
-                guard let self, let responder = self.window?.firstResponder, responder !== self, responder is NSText else { return }
-                self.tracker?.clear()
+                guard let self, let responder = self.window?.firstResponder, responder !== self else { return }
+                // The caret went elsewhere (another block, the title, the list): this
+                // block's selection ends, as in one document, instead of staying
+                // drawn in grey; so does a row picked by its grip.
+                let selection = self.selectedRange()
+                if selection.length > 0 { self.setSelectedRange(NSRange(location: NSMaxRange(selection), length: 0)) }
+                if let blockID = self.blockID, !self.isNestedText { self.tracker?.model?.blockLostFocus(blockID) }
+                // Into another text field, a multi-block selection ends too.
+                if responder is NSText { self.tracker?.clear() }
             }
         }
         return resigned
@@ -560,8 +585,12 @@ final class BlockNSTextView: NSTextView {
         super.acceptableDragTypes + ImageDrop.pasteboardTypes.filter { !super.acceptableDragTypes.contains($0) }
     }
 
+    /// Markdown files being dragged in: their content goes in next to this block.
+    private var markdownDrag: [URL] = []
+
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        isImageDrag = ImageDrop.hasImages(sender.draggingPasteboard)
+        markdownDrag = ImageDrop.markdownFiles(sender.draggingPasteboard)
+        isImageDrag = !markdownDrag.isEmpty || ImageDrop.hasImages(sender.draggingPasteboard)
         return isImageDrag ? imageDragUpdated(sender) : super.draggingEntered(sender)
     }
 
@@ -584,6 +613,11 @@ final class BlockNSTextView: NSTextView {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         if !isImageDrag, dropNamedLink(sender) { return true }
         guard isImageDrag else { return super.performDragOperation(sender) }
+        if !markdownDrag.isEmpty {
+            actions?.onImageDragHover(nil)
+            guard let model = tracker?.model, let blockID else { return false }
+            return model.insertMarkdownFiles(markdownDrag, relativeTo: blockID, placeAfter: placesImagesAfter(sender))
+        }
         let payload = ImageDrop.payload(from: sender.draggingPasteboard)
         actions?.onImageDragHover(nil)
         guard !payload.isEmpty, let drop = actions?.onImageDrop else { return false }
@@ -599,6 +633,7 @@ final class BlockNSTextView: NSTextView {
 
     override func draggingEnded(_ sender: NSDraggingInfo) {
         isImageDrag = false
+        markdownDrag = []
         super.draggingEnded(sender)
     }
 

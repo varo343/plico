@@ -14,6 +14,10 @@ public struct AppCommands: Commands {
             Button("New Note") { app?.createNote() }
                 .keyboardShortcut("n")
                 .disabled(app == nil)
+            // Also: drop .md files on the note list, or Open With ▸ Plico in Finder.
+            Button("Open Markdown…") { app?.chooseMarkdownFiles() }
+                .keyboardShortcut("o")
+                .disabled(app == nil)
         }
         CommandGroup(replacing: .saveItem) {
             Button("Save") { app?.notes.flush() }
@@ -39,6 +43,29 @@ public struct AppCommands: Commands {
                     .keyboardShortcut(.delete)
             }
             .disabled(app == nil)
+            Divider()
+            // A note kept as a book: its pages, one at a time.
+            Group {
+                Button("New Page") { app?.notes.editor?.addPage() }
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+                Button("Next Page") { app?.notes.editor.map { $0.goToPage($0.currentPage + 1) } }
+                    .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+                    .disabled(app?.notes.editor.map { $0.currentPage >= $0.pageCount - 1 } ?? true)
+                Button("Previous Page") { app?.notes.editor.map { $0.goToPage($0.currentPage - 1) } }
+                    .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+                    .disabled((app?.notes.editor?.currentPage ?? 0) == 0)
+                Button("Delete Page") { app?.notes.editor?.deletePage() }
+                    .disabled((app?.notes.editor?.pageCount ?? 1) < 2)
+            }
+            .disabled(app?.notes.editor == nil || app?.destination.showsEditor == false)
+            Divider()
+            Group {
+                Button("Version History…") { app?.showHistory() }
+                    .keyboardShortcut("y", modifiers: [.command, .option])
+                Button("Note Info") { app?.showInfo() }
+                    .keyboardShortcut("i", modifiers: [.command, .option])
+            }
+            .disabled(app?.notes.editor == nil || app?.destination.showsEditor == false)
         }
         CommandMenu("Format") {
             // Inline marks go to the focused block's text view (no-op elsewhere).
@@ -69,6 +96,29 @@ public struct AppCommands: Commands {
             // Opens the block's nested text, or closes it when the caret is inside.
             Button("Nested Text") { app?.notes.editor?.toggleNestedText() }.keyboardShortcut("n", modifiers: [.command, .option])
             Button("Insert Image…") { app?.notes.editor?.chooseImages() }.keyboardShortcut("i", modifiers: [.command, .option])
+            // Also "/table", or paste a Markdown table. Right click a cell for every table tool.
+            Menu("Table") {
+                Button("Insert Table") { app?.notes.editor?.insertTable() }
+                    .keyboardShortcut("t", modifiers: [.command, .option])
+                    .disabled(app?.notes.editor == nil)
+                Divider()
+                Group {
+                    Button("Insert Row Above") { app?.notes.editor?.insertTableRow(below: false) }
+                    Button("Insert Row Below") { app?.notes.editor?.insertTableRow(below: true) }
+                    Button("Insert Column Left") { app?.notes.editor?.insertTableColumn(right: false) }
+                    Button("Insert Column Right") { app?.notes.editor?.insertTableColumn(right: true) }
+                    Divider()
+                    Button("Delete Row") { app?.notes.editor?.deleteTableRow() }
+                    Button("Delete Column") { app?.notes.editor?.deleteTableColumn() }
+                    Divider()
+                    Button("Header Row") { app?.notes.editor?.toggleTableHeaderRow() }
+                    Button("Sort Rows Ascending") { app?.notes.editor?.sortTable(ascending: true) }
+                    Button("Sort Rows Descending") { app?.notes.editor?.sortTable(ascending: false) }
+                    Divider()
+                    Button("Delete Table") { app?.notes.editor?.deleteTable() }
+                }
+                .disabled(app?.notes.editor?.activeTableCell == nil)
+            }
             Divider()
             // Two columns side by side; the first move right starts the right one.
             Button("Move to Right Column") { app?.notes.editor?.moveSelection(toColumn: 1) }
@@ -95,7 +145,7 @@ public struct AppCommands: Commands {
             ))
         }
         CommandGroup(replacing: .appSettings) {
-            Button("Settings…") { app?.destination = .settings }
+            Button("Settings…") { app?.openSettings() }
                 .keyboardShortcut(",")
                 .disabled(app == nil)
         }

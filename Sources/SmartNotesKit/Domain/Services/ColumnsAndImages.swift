@@ -104,7 +104,7 @@ extension BlockEditing {
 
     /// Whether `targetID` can take a dropped picture: a row (not a picture) without one.
     public static func canAttachImage(_ note: Note, to targetID: UUID) -> Bool {
-        note.blocks.first { $0.id == targetID }.map { $0.type != .image && $0.image == nil } ?? false
+        note.blocks.first { $0.id == targetID }.map { !$0.type.isMedia && $0.image == nil } ?? false
     }
 
     /// An image block dropped onto a row: the picture (and its size) moves

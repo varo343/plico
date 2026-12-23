@@ -103,28 +103,3 @@ public enum SmartNotesSchemaV5: VersionedSchema {
         }
     }
 }
-
-/// Migration plan. Add a new schema version + a stage here when the schema changes,
-/// together with a migration test using a fixture store of the previous version.
-public enum SmartNotesMigrationPlan: SchemaMigrationPlan {
-    public static var schemas: [any VersionedSchema.Type] {
-        [SmartNotesSchemaV1.self, SmartNotesSchemaV2.self, SmartNotesSchemaV3.self, SmartNotesSchemaV4.self, SmartNotesSchemaV5.self]
-    }
-    public static var stages: [MigrationStage] {
-        // Each version only adds optional columns, so existing blocks simply
-        // have no tag (V2), no nested text (V3), sit in the left column with no picture (V4),
-        // and pictures show at their own size (V5).
-        [
-            .lightweight(fromVersion: SmartNotesSchemaV1.self, toVersion: SmartNotesSchemaV2.self),
-            .lightweight(fromVersion: SmartNotesSchemaV2.self, toVersion: SmartNotesSchemaV3.self),
-            .lightweight(fromVersion: SmartNotesSchemaV3.self, toVersion: SmartNotesSchemaV4.self),
-            .lightweight(fromVersion: SmartNotesSchemaV4.self, toVersion: SmartNotesSchemaV5.self),
-        ]
-    }
-}
-
-// Current-version aliases used by repositories.
-public typealias NoteRecord = SmartNotesSchemaV5.NoteRecord
-public typealias BlockRecord = SmartNotesSchemaV5.BlockRecord
-public typealias ExternalItemRecord = SmartNotesSchemaV5.ExternalItemRecord
-public typealias IntegrationStateRecord = SmartNotesSchemaV5.IntegrationStateRecord

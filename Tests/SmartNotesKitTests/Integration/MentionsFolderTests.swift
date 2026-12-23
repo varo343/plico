@@ -21,7 +21,7 @@ import Testing
     private let run = #"""
     {"source": "outlook-web", "checkedAt": "2026-11-06T09:30:00Z", "messages": [
       {"id": "conv-1", "subject": "Q4 review", "from": {"name": "Ada Lovelace", "address": "ada@contoso.com"},
-       "receivedAt": "2026-11-06T08:00:00Z", "preview": "@Alberto can you check?", "webLink": "https://outlook.office.com/mail/id/conv-1"},
+       "receivedAt": "2026-11-06T08:00:00Z", "preview": "@Alex can you check?", "webLink": "https://outlook.office.com/mail/id/conv-1"},
       {"subject": "Export timeouts", "from": "grace@contoso.com", "receivedAt": "2026-11-05T17:45:10.250Z"},
       {"subject": "No date"}
     ]}
@@ -63,6 +63,52 @@ import Testing
         try Data(run.utf8).write(to: folder.appendingPathComponent("run-2.json"))
         model.importMentionsFolder()
         #expect(model.items.map(\.subject) == ["Export timeouts"])
+    }
+
+    @Test func somethingNewLightsTheDotUntilYouLook() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let deps = try AppDependencies.inMemory()
+        let defaults = UserDefaults(suiteName: "SNMentionsNews.\(UUID().uuidString)")!
+        func open() -> OutlookModel {
+            OutlookModel(repository: deps.externalItems, integrationStates: deps.integrationStates,
+                         session: OutlookSession(tokenStore: InMemoryTokenStore()),
+                         preferences: OutlookPreferences(defaults: defaults), mentionsFolder: folder)
+        }
+        let model = open()
+        #expect(!model.hasNews)
+
+        try Data(run.utf8).write(to: folder.appendingPathComponent("run-1.json"))
+        model.importMentionsFolder()
+        #expect(model.hasNews)
+        #expect(open().hasNews) // still there after a relaunch
+
+        model.markNoticed()
+        #expect(!model.hasNews)
+        #expect(!open().hasNews)
+
+        // The same mentions again: nothing new. One more: the dot is back.
+        try Data(run.utf8).write(to: folder.appendingPathComponent("run-2.json"))
+        model.importMentionsFolder()
+        #expect(!model.hasNews)
+        let more = #"{"messages": [{"id": "conv-9", "subject": "New one", "receivedAt": "2026-11-07T08:00:00Z"}]}"#
+        try Data(more.utf8).write(to: folder.appendingPathComponent("run-3.json"))
+        model.importMentionsFolder()
+        #expect(model.hasNews)
+    }
+
+    @Test func mentionsWaitingInTheFolderAtLaunchAreNews() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let deps = try AppDependencies.inMemory()
+        // Mentions from before the dot existed: no noticed list saved yet.
+        try Data(run.utf8).write(to: folder.appendingPathComponent("run-1.json"))
+        let model = OutlookModel(repository: deps.externalItems, integrationStates: deps.integrationStates,
+                                 session: OutlookSession(tokenStore: InMemoryTokenStore()),
+                                 preferences: OutlookPreferences(defaults: UserDefaults(suiteName: "SNMentionsOld.\(UUID().uuidString)")!),
+                                 mentionsFolder: folder)
+        #expect(model.items.count == 2)
+        #expect(model.hasNews) // they arrived after the (empty) list was first seen
     }
 
     @Test func aFileAddedLaterIsPickedUpByItself() async throws {

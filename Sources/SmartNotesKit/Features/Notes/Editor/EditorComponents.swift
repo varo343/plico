@@ -36,11 +36,12 @@ extension BlockType {
         case .checklistItem: "Checklist"
         case .quote: "Quote"
         case .image: "Image"
+        case .table: "Table"
         }
     }
 
-    /// Kinds a text block can be turned into (a picture is added, not turned into).
-    static var textKinds: [BlockType] { allCases.filter { $0 != .image } }
+    /// Kinds a text block can be turned into (a picture or a table is added, not turned into).
+    static var textKinds: [BlockType] { allCases.filter { !$0.isMedia } }
 }
 
 extension FontFamilyPreset {
@@ -150,7 +151,7 @@ struct NoteEditorToolbar: View {
                     .item(SNMenuItem(title: "\(option.rawValue) pt", isChecked: size == option) { model.setFontSize(option) })
                 }
         } label: {
-            Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold))
+            MotionIcon(symbol: "ellipsis", size: 12, weight: .semibold)
         }
         .hoverLabel("More formatting")
         .accessibilityLabel("More formatting")
@@ -244,6 +245,7 @@ extension BlockType {
         case .checklistItem: "checklist"
         case .quote: "text.quote"
         case .image: "photo"
+        case .table: "tablecells"
         }
     }
 
@@ -263,6 +265,8 @@ extension SlashCommand {
         case .nestedText: "text.alignleft"
         case .otherColumn: "rectangle.split.2x1"
         case .image: "photo"
+        case .table: "tablecells"
+        case .newPage: "doc.badge.plus"
         }
     }
 }

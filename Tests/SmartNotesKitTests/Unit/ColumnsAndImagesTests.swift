@@ -22,6 +22,22 @@ enum TestImages {
         return output as Data
     }
 
+    /// A picture that doesn't compress (random pixels), for size limits.
+    static func noisy(width: Int, height: Int) -> NoteImage {
+        let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!
+        let pixels = context.data!.bindMemory(to: UInt8.self, capacity: context.bytesPerRow * height)
+        var generator = SystemRandomNumberGenerator()
+        for index in 0..<(context.bytesPerRow * height) { pixels[index] = UInt8.random(in: 0...255, using: &generator) }
+        let output = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+        CGImageDestinationFinalize(destination)
+        return NoteImage(data: output as Data)!
+    }
+
     static func image(width: Int = 40, height: Int = 30) -> NoteImage {
         NoteImage(data: data(width: width, height: height))!
     }

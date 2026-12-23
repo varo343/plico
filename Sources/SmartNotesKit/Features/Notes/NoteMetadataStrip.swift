@@ -168,6 +168,7 @@ private struct MetadataButtonBody: View {
             .snPressEffect(configuration.isPressed)
             .snAnimation(SNMotion.hover, value: isHovered)
             .environment(\.snHoverPulse, pulse)
+            .environment(\.snHoverActive, isHovered)
             .onHover { inside in
                 isHovered = inside
                 if inside { pulse += 1 }

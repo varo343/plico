@@ -16,6 +16,10 @@ public struct SlashCommand: Equatable, Sendable, Identifiable {
         case otherColumn
         /// Asks for pictures to put in below the block.
         case image
+        /// Puts an empty table in below the block (or in place of an empty line).
+        case table
+        /// Adds an empty page after the one shown, and turns to it.
+        case newPage
     }
 
     /// Groups in the slash menu, in this order.
@@ -38,7 +42,7 @@ public struct SlashCommand: Equatable, Sendable, Identifiable {
     public var section: Section {
         switch action {
         case .turnInto: .turnInto
-        case .nestedText, .otherColumn, .image: .add
+        case .nestedText, .otherColumn, .image, .table, .newPage: .add
         case .tag, .customTag, .removeTag: .tag
         }
     }
@@ -72,6 +76,8 @@ public struct SlashCommand: Equatable, Sendable, Identifiable {
         SlashCommand(name: "nested", aliases: ["nest", "detail", "details", "toggle", "innestato", "dettagli"], title: "Nested text",
                      action: .nestedText),
         SlashCommand(name: "image", aliases: ["picture", "photo", "img", "immagine", "foto"], title: "Image…", action: .image),
+        SlashCommand(name: "table", aliases: ["grid", "tabella", "griglia"], title: "Table", action: .table),
+        SlashCommand(name: "page", aliases: ["newpage", "book", "pagina", "libro"], title: "New page", action: .newPage),
         SlashCommand(name: "column", aliases: ["columns", "split", "colonna", "colonne"], title: "Move to other column",
                      action: .otherColumn),
         SlashCommand(name: "high", aliases: tagAliases + ["urgent", "alta", "p1"], title: "High", action: .tag(.priority(.high))),
@@ -156,7 +162,7 @@ extension BlockEditing {
         case .otherColumn:
             let column = note.blocks[index].column == 0 ? 1 : 0
             note = moveToColumn(note, blockIDs: [blockID], column: column) ?? note
-        case .customTag, .nestedText, .image: break
+        case .customTag, .nestedText, .image, .table, .newPage: break
         }
         return Result(note: note, focusBlockID: blockID, focusOffset: range.lowerBound)
     }

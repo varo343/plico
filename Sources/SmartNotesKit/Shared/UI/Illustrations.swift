@@ -10,8 +10,7 @@ struct EmptyStateIllustration: View {
         ZStack {
             OrganicBlobShape()
                 .fill(tint)
-            Image(systemName: symbol)
-                .font(.system(size: 28, weight: .medium))
+            MotionIcon(symbol: symbol, size: 28, weight: .medium, hover: true, onAppear: true)
                 .foregroundStyle(SNColor.textPrimary.opacity(0.75))
         }
         .frame(width: 76, height: 72)

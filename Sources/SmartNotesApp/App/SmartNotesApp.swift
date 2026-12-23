@@ -50,4 +50,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
     }
+
+    /// Markdown files opened with Plico from Finder.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        MainActor.assumeIsolated { MarkdownOpenQueue.shared.open(urls) }
+    }
 }

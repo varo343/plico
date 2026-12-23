@@ -38,6 +38,12 @@ public enum BlockType: String, Codable, CaseIterable, Sendable {
     case quote
     /// A picture (`NoteBlock.image`) with an optional caption as its text.
     case image
+    /// A table (`NoteBlock.table`) with an optional caption as its text.
+    case table
+
+    /// Blocks drawn as something other than text (a picture, a table): their
+    /// text is only a caption, they keep their kind and never take nested text.
+    public var isMedia: Bool { self == .image || self == .table }
 
     public var isListLike: Bool {
         switch self {

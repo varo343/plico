@@ -462,6 +462,110 @@ windows); scrolling a 150-row note costs ~9 ms a frame, mostly SwiftUI's own lay
   agent, so "Open in Outlook" opens the mailbox, not the message. Tests: `MentionsFolderTests`.
 - New Outlook for Mac doesn't answer AppleScript (0 accounts, 0 messages), so reading it locally isn't possible.
 
+## Selecting rows by their grip, moving several, pinning by drag (Nov 25)
+- ✅ Click a row's grip: the whole row shows selected (grey, the menus' hover colour; the text's own
+  highlight is hidden) with all its text selected, and the formatting bar comes up (also for an empty
+  row). ⇧-click another grip: every row in between (a multi-row selection). Clicking into the text,
+  another row or the list ends it. VoiceOver: "Select Row" on the grip.
+- ✅ Fixed (feedback): a row's text stayed highlighted in grey after the caret moved to another row
+  (NSTextView keeps an inactive selection). A block's selection now ends when its text loses the caret.
+- ✅ Dragging a selected row moves every selected row, in order: rows picked by their grips, or
+  touched by a text selection across rows. The rows they pass slide by the group's height; one undo
+  step; they stay selected. ⌥-drag copies them all; beside the note they start the right column.
+  Several rows never nest into another row (only between rows). `BlockEditing.move(_:blockIDs:…)`,
+  `DropResolver` group versions.
+- ✅ Note list: drag a note across the line between Pinned and Notes to pin or unpin it, where it is
+  dropped (a line shows where). Dragging an unpinned note shows "Drop here to pin" over the search
+  field: dropping there pins it first (works with nothing pinned yet, and when the list is scrolled).
+  Outside manual sort the shown order becomes the manual one first. `NotesModel.moveNote(_:pinned:…)`.
+- ✅ 407 tests
+
+**Manual checks pending:** click and ⇧-click grips, drag a selection of rows, drag a note into and out
+of Pinned and onto the search field (synthetic mouse events don't reach SwiftUI in tests).
+
+## Tables, Markdown files, User Stories from Azure DevOps (Dec 21)
+- ✅ Tables: a `.table` block (`NoteTable`: rich-text cells, column alignment, optional header row; at
+  most 500 × 30). Insert with `/table` (also `grid`, `tabella`, `griglia`), Format ▸ Table ▸ Insert Table
+  (⌥⌘T). In a cell: Tab / ⇧Tab move (Tab in the last cell adds a row), Return goes down, ⇧Return breaks
+  the line, arrows leave at the edges; ⌘B/I/U and the other marks work. Tools: in the note's top bar
+  while a cell has the caret, in place of the formatting bar (Row, Column, alignment, header row, sort, …;
+  fixed after feedback: they first floated over the row above and covered it), "+" at the right and bottom edges, right-click on a
+  cell, and Format ▸ Table. Every change is one undo step and puts the caret back in its cell. The block
+  keeps a caption (below the grid). Deleting the last row or column deletes the table.
+- ✅ After feedback (Dec 21): a click anywhere in a cell puts the caret there (the cell's text view now
+  covers the whole cell, margins and the empty part of a tall row included; before, only the text line
+  took clicks). A cell can hold pictures above its text (up to 20): paste or drop them on the cell (several
+  at once), or Add Images… (toolbar, right click). Side by side, wrapping in a narrow column (one picture
+  up to 240 pt wide, several up to 160 each). Right click a picture to remove it; the cell's menu removes
+  them all. Saved in the table data (`cellImages`; the first build's one-picture `images` still reads);
+  Markdown writes `*[Image]*` per picture. Wide tables grow past the text into the right margin, up to near the editor's edge,
+  without moving anything else (not in two-column notes). `TableHostingTests`.
+- ✅ Copy Table (table menu, cell menu, the table row's grip menu in place of Copy Row) and every copy of whole blocks now also write HTML: Teams,
+  Outlook and Mail paste a real table (header row, column alignment, bold/italic/links) with each cell's
+  pictures embedded as `data:` images at the size Plico shows them. After feedback ("Paste limit
+  exceeded" in Teams, which refuses pastes over about 250,000 characters): pictures go as JPEG at the
+  size shown (2× for sharpness, transparency on white), the whole copy stays under 150,000 characters by
+  stepping down to 1.5×, then 1× at lower quality, and past that the pictures that don't fit are named
+  "[Image]". Plico still pastes its own lossless copy. Copy as Markdown leaves the HTML out, so other apps
+  paste the Markdown source. `ClipboardHTML`, `ClipboardHTMLTests`. Not yet checked in Teams itself.
+- ✅ Pasting a Markdown table (GFM: delimiter row, `:---:` alignment, `\|`, `<br>`) or an HTML table
+  (web pages, Excel, Numbers: `th`/`thead` header, `colspan`, alignment) makes a table block. Pasting a
+  table into a cell fills the cells from there and grows the grid. Copy, export and Copy as Markdown
+  write GFM tables; JSON export keeps the grid. Cell text is searchable. Schema V6 (`tableData`).
+- ✅ Markdown files: File ▸ Open Markdown… (⌘O), dropping `.md` / `.markdown` / `.txt` files on the note
+  list, and Open With ▸ Plico in Finder (Info.plist document types, rank Alternate: Plico never takes
+  over `.md`). Each file becomes a note: front matter (`title`, `priority`, `planned`, `due`, `pinned`,
+  as Plico's export writes it), an opening `#` heading becomes the title, wrapped lines are joined.
+  `MarkdownDocument`. Over 5 MB is refused. Dropped on a note (over its text or between rows), a file's
+  content goes in there as blocks, headings at their own level, in one undo step.
+- Azure DevOps MCP server: its default "interactive" sign-in keeps no login between starts, so each run
+  of `/storie` may open a browser page to sign in; a run waits there until it's done.
+- ✅ User Stories from Azure DevOps in Mentions: `/storie` (`.claude/commands/storie.md`) reads, through
+  the Azure DevOps MCP server, the User Stories assigned to you and those mentioning you (WIQL
+  `@Me`, `@RecentMentions`), and writes `azure-devops-*.json` to the mentions folder. Plico shows them
+  beside the emails (source filter: Everything / Emails / User Stories), finished ones last; card with
+  number, state, sprint and why it's there; detail with Create Note, Open in Azure DevOps, Dismiss. A
+  complete run replaces the list (closed or reassigned ones leave). Schema V6 (`detailsData`). Read only.
+- ✅ 444 tests (`TableTests`, `TableModelTests`, `MarkdownDocumentTests`, `WorkItemsFolderTests`;
+  V5 → V6 migration).
+
+**Manual checks pending:** the table view itself (layout, column widths, the bar, "+" buttons, typing,
+right-click, ⌥⌘T); pasting a table from a web page and from Excel/Numbers; dropping files on the list and
+Open With from Finder (needs the built `.app`); a first `/storie` run against Azure DevOps.
+
+## A motion of its own for every icon (Dec 21)
+
+- ✅ Every icon Plico shows (about 100, a symbol's `.fill` variant counting as the same icon) has its
+  own micro-animation in `IconMotion.catalogue`, acting out what it shows: a flag waves (new shear
+  track), italic slants, the alarm clock rings, the drive's light blinks (new opacity track), arrows to a
+  line squash against it. No shared shake or default pop any more. `rectangle.*half.inset.filled` now
+  get theirs (stripping ".fill" used to turn them into "insetled").
+- ✅ Icons that never moved now do: close and clear buttons, chevrons, the dropdown chevron, menu ticks,
+  checkboxes, Settings panes and rows (the whole row is the hover area, `snHoverPulseSource`), Today
+  cards, the list's search glyph (also on focus), section headers, pins, labels (sort hint, Row/Column
+  table menus, drop hints), empty states and warnings (once when they appear, `MotionIcon(onAppear:)`).
+- ✅ After feedback (Dec 21): icons whose parts move, cut from the symbol itself (`SymbolGlyph`,
+  `GlyphParts`): the trash lid opens on its hinge and stays open while hovered; Duplicate's two squares
+  slide straight into each other's place, the front one (plus and all) staying on top, and Copy's two
+  pages do the same (first version swapped them along an arc, which read as a flip); Move to Right /
+  Left Column sends the filled half across and back; Add Nested Text draws its lines one by one, and
+  its badge version spins the plus in first. Hover state reaches icons (`snHoverActive`), so held poses
+  last as long as the hover; menus, the slash menu, the date picker and the section switcher use it too.
+- ✅ More icons in parts (Dec 22): the ellipsis's dots pop in one by one; the envelope's flap swings
+  open (outline and filled) and stays open while hovered; the sort arrows step apart, up and down, and
+  back; checklist, bulleted and numbered lists draw their lines like nested text, each with its own
+  marks (circles pop and tick, bullets pop, numbers rise); underline and strikethrough hide their bar
+  for a beat, then draw it steadily left to right (0.75 s: the first, quicker version was too fast to
+  see); the code slash blinks like a caret for as long as it's hovered.
+- ✅ Fix (Dec 22): on screen the underline's bar never drew (its mask was dropped by the window, though
+  `ImageRenderer` kept it), so the bar seemed to flash by. Parts are now cut from the symbol drawn into
+  its own layer (`drawingGroup`) with path masks, and `iconsInPartsLookLikeTheirSymbolOnScreen` checks
+  every icon in parts in a real window against its symbol (without the fix seven of them fail).
+- `IconMotionTests`: every SF Symbol named in the sources has an entry; no two entries share a
+  signature (pivot, first direction of each moving property, number of beats); each is at most 0.6 s,
+  ends at rest and never fades below 30 %; icons in parts match their symbol pixel for pixel at rest
+  and really move in their pose. Reduce Motion still turns them all off.
+
 ## Spec acceptance items already covered by M0 tests
 - Formatting persists across relaunch (on-disk container reopen test)
 - Duplicate: new IDs, original unaffected
@@ -470,3 +574,82 @@ windows); scrolling a 150-row note costs ~9 ms a frame, mostly SwiftUI's own lay
 - Date-only values stable across timezone/DST
 - Second Outlook fetch does not duplicate; removing cached Outlook data never deletes notes
 - 500-block note round-trips (performance guard only, not a benchmark)
+
+## The formatting bar at the bottom, and notes as books (Dec 22)
+- ✅ The formatting bar (and a table's tools) float at the bottom of the note card, centred and clear
+  of the New Note button; their menus and hover labels open upwards (`snPopsUp`). The top bar keeps
+  the list toggle, "Aa" and the note's actions.
+- ✅ A note can have several pages, read one at a time like a book. "New Page" (⇧⌘N, the note's "⋯"
+  menu, or `/page`) adds an empty page after the one shown; "‹ 2 / 5 ›" at the top turns the pages
+  (⌥⌘← / ⌥⌘→), and its count opens the list of pages with New, Move Earlier / Later and Delete Page.
+  Rows move to the end of the previous or next page from their menu. The new page slides in from
+  the side it's turned from (laid out first, then moved: text views set down during an animation
+  flew in from the corner). Every page change is one undo step; ⌘Z after deleting a page brings it
+  back and shows it.
+- Model: `NoteBlock.page` (schema V7, `BlockRecord.pageIndex`, nil for the first page; V6 stores
+  migrate with every block on page 1). Blocks are ordered page, column, rank. The editor edits one
+  page (`note` holds it, on page 0 there) and keeps the others aside; `fullNote` / `allBlocks` put the
+  book back together for saving, export and copying. Exports keep the pages: JSON per block, Markdown
+  with a rule between pages; duplicates keep them too.
+- `PagesTests`: new pages, edits kept per page, delete + undo, moving pages and rows, `/page` as one
+  undo step, exports, ordering, migrating a V6 store.
+
+## Version history, note info, sharing and presence (Dec 23)
+- ✅ Version History in the note's `⋯` menu (and Note ▸ Version History…, ⌥⌘Y).
+  - Shows the newest 50 versions, grouped by day, each with who made it.
+  - Each version can be previewed (formatting, lists, pictures, tables, pages) and restored as one undo step.
+  - `NoteHistoryRecorder` makes one version per stretch of editing by one person: a new one after a 3-minute pause, 10 minutes of editing, or a change by someone else.
+  - The note as it was when opened becomes its first version.
+  - Pictures are kept once for all versions and removed together with the last version that shows them.
+- ✅ Note Info (⌥⌘I): created, last edited and by whom, everyone who edited it, versions kept, words, characters, rows, pages, checklist progress, pictures, tables, and sharing.
+- ✅ Share button next to `⋯`, and presence avatars at the top right.
+  - Avatars are organic Plico blobs with initials; their colour and tilt come from the account.
+  - Hovering one shows the person's name and page; it glows when they save.
+- ✅ Plico Cloud on a Supabase project of the user's own (`supabase/schema.sql`, `docs/SHARING.md`).
+  - Settings ▸ Cloud holds the project URL and key, and the account (sign in, create, rename, sign out).
+  - People are invited by email; invitations wait for people who don't have an account yet.
+  - Saving uses optimistic versions; when two people save at once, the changes are merged row by row (`NoteMerge`).
+  - Pictures go to Storage.
+  - A private Realtime channel per note carries presence and "saved" messages; Plico also checks every minute and on becoming active.
+  - Deleting a shared note for good stops sharing it (owner) or leaves it (anyone else), and it doesn't come back.
+- Schema V8 (lightweight from V7): `NoteVersionRecord`, `VersionImageRecord`, `SharedNoteRecord`. `NoteDocument` is the JSON format used by both history and cloud.
+- Tests:
+  - `NoteDocumentTests` and `NoteHistoryTests`, including the V7 store migration.
+  - `CloudSharingTests`: two people against `FakeCloudServer`, a stand-in for the Supabase endpoints. Covers sharing, changes coming back, merging, pictures, invitations before signup, leave/delete/stop, an expired session, and a wrong password.
+  - `RealtimeTests`: the Phoenix protocol.
+
+## Calmer red, Settings at the bottom, no Today (Dec 23)
+- ✅ Destructive actions and errors use `SNColor.destructive`, a muted brick red (light #9C4438, dark #E8A193).
+  - It passes WCAG AA on every surface it sits on, including a menu's highlight: 4.5:1 at the least.
+  - The system red it replaces reached only 3.5:1 on the card and 2.5:1 under the highlight.
+- ✅ Settings moved from the section switcher to the bottom left of the list column. Clicked again, it goes back to the section you were in.
+- ✅ Today removed: the section, `TodayModel`, `TodayView` and `TodayRules`. Planned and due dates stay on notes and in their badges; ⌘1–⌘3 are now Notes, Mentions, Trash.
+- ✅ Setting up sharing is four numbered steps in Settings ▸ Cloud:
+  - open Supabase;
+  - **Copy Setup Script** (the schema is built into the app; a test keeps it the same as `supabase/schema.sql`);
+  - paste the URL and key from the project's Connect dialog;
+  - invite people.
+
+## Azure DevOps, directly (Dec 23)
+- ✅ Settings ▸ Azure DevOps connects with a personal access token scoped to one organization (scope Work Items: Read). Microsoft retires global PATs ("All accessible organizations") on Jan 27, 2027; Plico never needed one, since every call goes to the organization's own address. The token is kept in the Keychain (`local.plico.azuredevops`). Plico never writes to Azure DevOps.
+- ✅ Plico checks on launch, every 10 minutes, when it comes back to the front, and on the refresh button in Mentions. Running `/storie` in Claude Code is no longer needed, though the mentions folder still works.
+- ✅ Two kinds of requirement are read (User Story, Product Backlog Item…; `IN GROUP 'Microsoft.RequirementCategory'`): those still open and assigned to you, and those that @mention you.
+  - Mentions use `@RecentMentions` (the last 30 days).
+  - Microsoft documents that macro for the web portal only. If the API refuses it, Plico searches the discussion for your name, then keeps only items whose comments really mention you (`data-vss-mention` with your ID).
+- ✅ Each new open story becomes a note, without being opened (on by default). The note has: type · state · sprint · priority, a link back, who mentioned you and what they wrote, the description, the acceptance criteria as a checklist, and a "To do" checklist.
+  - A story gets a note once: not again after the note is deleted, and not if it was dismissed in Mentions or already has one.
+  - Stories that are closed or no longer concern you leave Mentions; their notes stay.
+- ✅ Tried against a real organization (Dec 23). `connectionData` exists only as a preview API, so it is asked for as `7.1-preview.1`. Any other call that Azure answers with "the -preview flag must be supplied" is asked again with `-preview`.
+- ✅ Without a token: User Stories brought by `/storie` in Claude Code also become notes, in the same way and once each. `/storie` uses the official Azure DevOps MCP server, which signs in with your Microsoft account in the browser. Settings ▸ Azure DevOps shows this path next to the token one, and the "Turn into notes" switch is there for both.
+
+## Notes when you want them, several at once, a dot for news (Dec 23)
+- ✅ Stories no longer become notes by themselves, by either path (token or `/storie`). They wait in Mentions. Create Note there makes one, with the description and the acceptance criteria from the last check. If the story already has a note outside the Trash, the button reads Open Note and opens it. This replaces the automatic notes above: their switch and records are gone (the old preference keys are cleared on launch).
+- ✅ A dot on the Mentions button when something new comes in: an email, a story from Azure DevOps or one from `/storie`. Opening Mentions clears it, it survives a relaunch, and what was already there when the dot arrived counts as seen. A story that only changed doesn't light it.
+- ✅ Choose several notes: a box shows on the hovered row, and every row shows it once one is ticked (⌘-click ticks too). The search field gives way to a bar with the count, Select All / Select None, Cancel (Esc) and Delete (⌫). They go to the Trash together, with one Undo ("Moved 3 notes to Trash").
+
+## Settings in a sheet, Integrations, no boxes (Dec 23)
+- ✅ Settings is no longer a section of the window. It opens as a sheet from the bottom-left button or ⌘,, with General, Editor, Integrations and Data on its left. Esc or ✕ closes it, and what you were writing stays where it was.
+- ✅ Integrations lists Azure DevOps, Outlook and Supabase (sharing), each with its status ("Connected · org", "Through /storie", "Not connected"), and opens each one's page with a way back. Links from Mentions and from Share open the right page directly.
+- ✅ No cards. Groups are a title, their rows and a hairline under them. Rows have no icon tiles. Theme, font and size are segmented controls, and the preview is plain text.
+- ✅ Mentions no longer shows "From Outlook on the web · checked…" or "User Stories from Azure DevOps · checked…". Only "Sample emails" and the Retry / Reconnect banners are left.
+

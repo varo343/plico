@@ -9,21 +9,33 @@ public struct EditHistory {
         public var offset: Int
         /// The caret was in the block's nested text.
         public var isDetail: Bool
+        /// The caret was in this cell of a table block (`offset` is in the cell).
+        public var cell: TableCellPosition?
 
-        public init(blockID: UUID, offset: Int, isDetail: Bool = false) {
+        public init(blockID: UUID, offset: Int, isDetail: Bool = false, cell: TableCellPosition? = nil) {
             self.blockID = blockID
             self.offset = offset
             self.isDetail = isDetail
+            self.cell = cell
         }
     }
 
     public struct Snapshot: Equatable {
+        /// The blocks of the page being edited.
         public var blocks: [NoteBlock]
         public var caret: Caret?
+        /// Which page that was, and the blocks of the note's other pages.
+        public var page: Int
+        public var otherPages: [NoteBlock]
+        /// The note's title then; nil leaves the title as it is.
+        public var title: String?
 
-        public init(blocks: [NoteBlock], caret: Caret?) {
+        public init(blocks: [NoteBlock], caret: Caret?, page: Int = 0, otherPages: [NoteBlock] = [], title: String? = nil) {
+            self.title = title
             self.blocks = blocks
             self.caret = caret
+            self.page = page
+            self.otherPages = otherPages
         }
     }
 
@@ -31,6 +43,8 @@ public struct EditHistory {
         case typing(blockID: UUID)
         /// Typing in a block's nested text; coalesced separately from its main text.
         case typingDetail(blockID: UUID)
+        /// Typing in one cell of a table; each cell is its own run.
+        case typingCell(TableCellPosition)
         case structural
     }
 

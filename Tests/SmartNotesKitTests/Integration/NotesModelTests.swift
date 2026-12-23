@@ -118,6 +118,41 @@ final class TestClock {
         #expect(try deps.notes.note(id: target.id)?.isTrashed == false)
     }
 
+    @Test func tickedNotesGoToTrashTogetherWithOneUndo() throws {
+        let (model, deps, _) = try makeModel()
+        let ordered = model.groups.all
+        #expect(ordered.count >= 4)
+        model.select(ordered[1].id)
+        model.toggleChecked(ordered[1].id)
+        model.toggleChecked(ordered[2].id)
+        model.toggleChecked(ordered[3].id)
+        model.toggleChecked(ordered[3].id) // ticked twice: not any more
+        #expect(model.isChoosingNotes && model.checkedNoteIDs == [ordered[1].id, ordered[2].id])
+
+        model.moveCheckedToTrash()
+        #expect(!model.isChoosingNotes)
+        #expect(model.groups.all.map(\.id) == ordered.map(\.id).filter { $0 != ordered[1].id && $0 != ordered[2].id })
+        #expect(Set(model.trashed.map(\.id)) == [ordered[1].id, ordered[2].id])
+        #expect(model.recentlyTrashedIDs == [ordered[1].id, ordered[2].id])
+        #expect(model.selectedNoteID == ordered[3].id) // the open note went: its neighbour opens
+
+        model.undoTrash()
+        #expect(model.groups.all.map(\.id) == ordered.map(\.id))
+        #expect(try deps.notes.note(id: ordered[2].id)?.isTrashed == false)
+        #expect(model.recentlyTrashed == nil && model.recentlyTrashedIDs.isEmpty)
+    }
+
+    @Test func selectAllTicksWhatIsShownAndTrashedNotesDropOut() throws {
+        let (model, _, _) = try makeModel()
+        model.checkAllShown()
+        #expect(model.checkedNoteIDs.count == model.groups.all.count)
+        let one = model.groups.all[0].id
+        model.moveToTrash(one) // from its own menu while ticked
+        #expect(!model.checkedNoteIDs.contains(one))
+        model.clearChecked()
+        #expect(!model.isChoosingNotes)
+    }
+
     @Test func emptyTrashAndPermanentDelete() throws {
         let (model, _, _) = try makeModel()
         let ids = model.groups.all.prefix(3).map(\.id)

@@ -12,6 +12,12 @@ public final class NotesModel {
     public private(set) var editor: NoteEditorModel?
     /// Most recently trashed note, offered for Undo.
     public private(set) var recentlyTrashed: NoteSummary?
+    /// Every note that the Undo would bring back (more than one when several were ticked).
+    public private(set) var recentlyTrashedIDs: [UUID] = []
+    /// Notes ticked in the list, to act on several at once.
+    public private(set) var checkedNoteIDs: Set<UUID> = []
+    /// Some notes are ticked: clicking a row ticks it instead of opening it.
+    public var isChoosingNotes: Bool { !checkedNoteIDs.isEmpty }
     /// User-facing message for a failed list operation.
     public var errorMessage: String?
     /// Incremented to ask the list to focus its search field (⌘F).
@@ -51,6 +57,13 @@ public final class NotesModel {
 
     /// Names pasted links after their page (nil in tests and in-memory stores).
     @ObservationIgnored public var linkTitles: (any LinkTitleFetching)?
+    /// The open note was saved: its whole content (every page), for its
+    /// history and its shared copy.
+    @ObservationIgnored public var onNoteSaved: (Note) -> Void = { _ in }
+    /// A note was opened in the editor (nil: none is).
+    @ObservationIgnored public var onNoteOpened: (Note?) -> Void = { _ in }
+    /// These notes are about to be deleted for good.
+    @ObservationIgnored public var onWillDeletePermanently: ([UUID]) -> Void = { _ in }
     @ObservationIgnored private let repository: NoteRepository
     @ObservationIgnored private let settingsStore: SettingsStore
     @ObservationIgnored private let now: () -> Date
@@ -88,6 +101,8 @@ public final class NotesModel {
             visibleNotes = isSearching ? try repository.search(searchQuery, in: .active) : activeNotes
             trashed = try repository.summaries(in: .trashed).sorted { ($0.deletedAt ?? .distantPast) > ($1.deletedAt ?? .distantPast) }
         }
+        let active = Set(activeNotes.map(\.id))
+        if !checkedNoteIDs.isSubset(of: active) { checkedNoteIDs.formIntersection(active) }
         regroup()
     }
 
@@ -98,7 +113,7 @@ public final class NotesModel {
         flush()
         selectedNoteID = id
         editor = nil
-        guard let id else { return }
+        guard let id else { return onNoteOpened(nil) }
         perform("open the note") {
             guard let note = try repository.note(id: id), !note.isTrashed else {
                 selectedNoteID = nil
@@ -106,11 +121,12 @@ public final class NotesModel {
             }
             editor = NoteEditorModel(
                 note: note, repository: repository, autosaveDelay: autosaveDelay, now: now,
-                onSaved: { [weak self] _ in self?.reload() }
+                onSaved: { [weak self] id in self?.editorSaved(id) }
             )
             editor?.movesCheckedRowsDown = movesCheckedRowsDown
             editor?.linkTitles = linkTitles
         }
+        onNoteOpened(editor?.fullNote)
     }
 
     /// Keyboard navigation in the list (↑ / ↓).
@@ -155,6 +171,41 @@ public final class NotesModel {
         reload()
         select(note.id)
         editor?.focusLastBlockEnd()
+    }
+
+    /// Markdown files (and plain text) as new notes at the top of the list;
+    /// the last one opens. See `MarkdownDocument`. Returns how many were read.
+    @discardableResult
+    public func importMarkdownFiles(_ urls: [URL]) -> Int {
+        flush()
+        let accepted = MarkdownDocument.fileExtensions.union(["txt", "text"])
+        let files = urls.filter { accepted.contains($0.pathExtension.lowercased()) }
+        guard !files.isEmpty else {
+            if !urls.isEmpty { errorMessage = "Plico opens Markdown files (.md) and plain text (.txt)." }
+            return 0
+        }
+        searchQuery = ""
+        var opened: UUID?
+        var unreadable: [String] = []
+        for url in files {
+            guard let text = MarkdownDocument.text(of: url) else {
+                unreadable.append(url.lastPathComponent)
+                continue
+            }
+            let note = MarkdownDocument.note(from: text, fileName: url.lastPathComponent, createdAt: now(),
+                                             manualRank: ManualOrdering.rankForNewNote(existing: activeNotes))
+            perform("import \(url.lastPathComponent)") { try repository.save(note) }
+            reload()
+            opened = note.id
+        }
+        if !unreadable.isEmpty {
+            errorMessage = "Couldn't read \(unreadable.joined(separator: ", ")): not text, or larger than 5 MB."
+        }
+        if let opened {
+            select(opened)
+            editor?.focusFirstBlock(scrollsIntoView: false)
+        }
+        return files.count - unreadable.count
     }
 
     public func duplicate(_ id: UUID) {
@@ -210,6 +261,7 @@ public final class NotesModel {
         perform("move the note to Trash") { try repository.moveToTrash(id: id, at: now()) }
         reload()
         recentlyTrashed = summary
+        recentlyTrashedIDs = summary == nil ? [] : [id]
         if id == selectedNoteID {
             // Select the neighbour so keyboard users keep their place.
             let position = ordered.firstIndex { $0.id == id } ?? 0
@@ -220,30 +272,79 @@ public final class NotesModel {
 
     public func undoTrash() {
         guard let note = recentlyTrashed else { return }
+        let ids = recentlyTrashedIDs.isEmpty ? [note.id] : recentlyTrashedIDs
         recentlyTrashed = nil
-        restore(note.id)
+        recentlyTrashedIDs = []
+        perform("restore the notes") { try ids.forEach { try repository.restore(id: $0) } }
+        reload()
         select(note.id)
     }
 
     public func dismissUndo() {
         recentlyTrashed = nil
+        recentlyTrashedIDs = []
+    }
+
+    // MARK: Several notes at once
+
+    public func toggleChecked(_ id: UUID) {
+        if checkedNoteIDs.contains(id) { checkedNoteIDs.remove(id) } else { checkedNoteIDs.insert(id) }
+    }
+
+    /// Ticks every note shown (all of them, or the search's).
+    public func checkAllShown() {
+        checkedNoteIDs = Set(groups.all.map(\.id))
+    }
+
+    public func clearChecked() {
+        checkedNoteIDs = []
+    }
+
+    /// The ticked notes go to the Trash together, with one Undo for all of them.
+    public func moveCheckedToTrash() {
+        let ordered = groups.all
+        let ids = ordered.map(\.id).filter(checkedNoteIDs.contains)
+        guard !ids.isEmpty else { return }
+        if ids.count == 1 {
+            checkedNoteIDs = []
+            return moveToTrash(ids[0])
+        }
+        let trashesOpenNote = selectedNoteID.map(ids.contains) ?? false
+        if trashesOpenNote { flush() }
+        let first = activeNotes.first { $0.id == ids[0] }
+        let at = now()
+        perform("move the notes to Trash") { try ids.forEach { try repository.moveToTrash(id: $0, at: at) } }
+        checkedNoteIDs = []
+        reload()
+        recentlyTrashed = first
+        recentlyTrashedIDs = ids
+        if trashesOpenNote {
+            // The first note left after them, or the one before, as for a single note.
+            let position = ordered.firstIndex { $0.id == ids[0] } ?? 0
+            let remaining = groups.all
+            select(remaining.isEmpty ? nil : remaining[min(position, remaining.count - 1)].id)
+        }
     }
 
     public func restore(_ id: UUID) {
         perform("restore the note") { try repository.restore(id: id) }
-        if recentlyTrashed?.id == id { recentlyTrashed = nil }
+        recentlyTrashedIDs.removeAll { $0 == id }
+        if recentlyTrashed?.id == id || (recentlyTrashed != nil && recentlyTrashedIDs.isEmpty) { dismissUndo() }
         reload()
     }
 
     public func deletePermanently(_ id: UUID) {
+        onWillDeletePermanently([id])
         perform("delete the note") { try repository.deletePermanently(id: id) }
-        if recentlyTrashed?.id == id { recentlyTrashed = nil }
+        recentlyTrashedIDs.removeAll { $0 == id }
+        if recentlyTrashed?.id == id || (recentlyTrashed != nil && recentlyTrashedIDs.isEmpty) { dismissUndo() }
         reload()
     }
 
     public func emptyTrash() {
+        onWillDeletePermanently(trashed.map(\.id))
         perform("empty the Trash") { try repository.emptyTrash() }
-        recentlyTrashed = nil
+        dismissUndo()
         reload()
     }
 
@@ -286,12 +387,71 @@ public final class NotesModel {
         }
     }
 
+    /// A note dragged into the other group: pinned (or unpinned) and placed
+    /// before or after `targetID` there; without a target, first in that group.
+    /// Outside manual sort, the order on screen becomes the manual order first.
+    public func moveNote(_ id: UUID, pinned: Bool, relativeTo targetID: UUID?, placeAfter: Bool) {
+        guard canReorder, let current = summary(for: id) else { return }
+        guard current.isPinned != pinned else {
+            if let targetID { moveNote(id, relativeTo: targetID, placeAfter: placeAfter) }
+            return
+        }
+        if sortMode != .manual { adoptShownOrderAsManual() }
+        guard let moving = summary(for: id) else { return }
+        let group = pinned ? groups.pinned : groups.others
+        let destination = targetID.flatMap { target in group.firstIndex { $0.id == target }.map { placeAfter ? $0 + 1 : $0 } } ?? 0
+        let updates = ManualOrdering.move(in: group + [moving], from: [group.count], to: destination)
+        perform(pinned ? "pin the note" : "unpin the note") {
+            try repository.updateMetadata(id: id) { note in
+                note.isPinned = pinned
+                if let rank = updates[id] { note.manualRank = rank }
+            }
+            for (other, rank) in updates where other != id {
+                try repository.updateMetadata(id: other) { $0.manualRank = rank }
+            }
+        }
+        reload()
+    }
+
     /// Writes pending editor changes immediately (focus loss, quit, ⌘S, switching notes).
     public func flush() {
         editor?.flush()
     }
 
+    // MARK: Changes from elsewhere
+
+    /// A shared note changed elsewhere: `merge` gets its content here (the
+    /// open editor's, with unsaved typing, when it's the open note) and gives
+    /// back what it should be now.
+    public func applyChanges(to id: UUID, at date: Date, _ merge: (Note) -> (title: String, blocks: [NoteBlock])?) {
+        if let editor, editor.note.id == id {
+            guard let merged = merge(editor.fullNote) else { return }
+            editor.applyChangesFromElsewhere(title: merged.title, blocks: merged.blocks)
+        } else {
+            perform("update the shared note") {
+                guard let note = try repository.note(id: id), let merged = merge(note) else { return }
+                try repository.updateContent(id: id, title: merged.title, blocks: merged.blocks, updatedAt: max(date, note.updatedAt))
+            }
+        }
+        reload()
+    }
+
+    /// A shared note that arrived from someone else.
+    public func addSharedNote(_ note: Note) {
+        perform("add the shared note") {
+            var note = note
+            note.manualRank = ManualOrdering.rankForNewNote(existing: activeNotes)
+            try repository.save(note)
+        }
+        reload()
+    }
+
     // MARK: Private
+
+    private func editorSaved(_ id: UUID) {
+        reload()
+        if let editor, editor.note.id == id { onNoteSaved(editor.fullNote) }
+    }
 
     private func regroup() {
         groups = NoteSorter.grouped(visibleNotes, by: sortMode)

@@ -81,7 +81,7 @@ extension BlockEditing {
                 .split(atUTF16Offset: segment.range.count).head
             return PastedParagraph(type: block.type, content: content, indentLevel: block.indentLevel, isChecked: block.isChecked,
                                    tag: block.tag, detail: block.detail.isEmpty ? nil : block.detail,
-                                   image: block.image, imageWidth: block.imageWidth)
+                                   image: block.image, imageWidth: block.imageWidth, table: block.table)
         }
     }
 
@@ -98,6 +98,10 @@ extension BlockEditing {
             case .bulletItem: return indent + "- " + text
             case .numberedItem: return indent + "\(number). " + text
             case .checklistItem: return indent + (paragraph.isChecked ? "- [x] " : "- [ ] ") + text
+            // A table reads as a Markdown table elsewhere (Notes, chats, code editors).
+            case .table:
+                guard let table = paragraph.table else { return text }
+                return NoteExport.markdown(table: table) + (text.isEmpty ? "" : "\n" + text)
             default: return text
             }
         }.joined(separator: "\n")
