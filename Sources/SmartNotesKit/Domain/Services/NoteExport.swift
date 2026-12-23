@@ -40,6 +40,10 @@ public enum NoteExport {
         public var image: Data?
         /// The picture's chosen width in points; omitted at its own size.
         public var imageWidth: Double?
+        /// A table block's grid; omitted otherwise.
+        public var table: NoteTable?
+        /// The page it's on, from 0; omitted for the first (or only) one.
+        public var page: Int?
     }
 
     public static func json(_ notes: [Note], exportedAt: Date) throws -> Data {
@@ -51,7 +55,8 @@ public enum NoteExport {
                 blocks: note.blocks.map {
                     ExportedBlock(type: $0.type, content: $0.content, isChecked: $0.isChecked, indentLevel: $0.indentLevel,
                                   tag: $0.tag, detail: $0.detail.isEmpty ? nil : $0.detail,
-                                  column: $0.column == 0 ? nil : $0.column, image: $0.image?.data, imageWidth: $0.image == nil ? nil : $0.imageWidth)
+                                  column: $0.column == 0 ? nil : $0.column, image: $0.image?.data, imageWidth: $0.image == nil ? nil : $0.imageWidth,
+                                  table: $0.type == .table ? $0.table : nil, page: $0.page == 0 ? nil : $0.page)
                 }
             )
         })
@@ -78,7 +83,15 @@ public enum NoteExport {
 
         var number = 0
         var previous: BlockType?
+        var page = 0
         for block in note.blocks {
+            // A rule between the pages of a note kept as a book.
+            if block.page != page {
+                page = block.page
+                lines += ["", "---"]
+                previous = nil
+                lines.append("")
+            }
             let text = inline(block.content) + (block.tag.map { " " + hashtag($0) } ?? "")
             let indent = String(repeating: "  ", count: block.indentLevel)
             number = block.type == .numberedItem ? (previous == .numberedItem ? number + 1 : 1) : 0
@@ -95,6 +108,9 @@ public enum NoteExport {
             case .quote: lines.append(text.split(separator: "\n", omittingEmptySubsequences: false).map { "> " + $0 }.joined(separator: "\n"))
             // The picture itself is in the JSON export; Markdown names it.
             case .image: lines.append("*[Image" + (block.content.isEmpty ? "" : ": " + text) + "]*")
+            case .table:
+                if let table = block.table { lines.append(markdown(table: table)) }
+                if !block.content.isEmpty { lines += ["", "*" + text + "*"] }
             }
             // A picture attached to a row, named under it.
             if block.type != .image, block.image != nil { lines.append(indent + (block.type.isListLike ? "  " : "") + "*[Image]*") }
@@ -108,6 +124,11 @@ public enum NoteExport {
             previous = block.type
         }
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// A table as a Markdown pipe table (export, and copying a table for other apps).
+    public static func markdown(table: NoteTable) -> String {
+        MarkdownTable.markdown(table, inline: inline)
     }
 
     /// File name for a note: its title made safe for the file system, unique within `used`.

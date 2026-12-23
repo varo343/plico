@@ -23,16 +23,29 @@ enum RowMenu {
             entries.append(.divider())
         }
         add("Duplicate", "plus.square.on.square", shortcut: "⇧⌘D") { model.duplicateBlock(id) }
-        add("Copy Row", "doc.on.doc") { BlockClipboard.write(model.paragraphs(ofBlocks: [id])) }
+        if block.type == .table {
+            // A real table with its pictures in Teams, Outlook or Mail; the Markdown source on request.
+            add("Copy Table", "doc.on.doc") { TableMenu.copy(of: id, model: model) }
+            add("Copy as Markdown", "doc.plaintext") { TableMenu.copyMarkdown(of: id, model: model) }
+        } else {
+            add("Copy Row", "doc.on.doc") { BlockClipboard.write(model.paragraphs(ofBlocks: [id])) }
+        }
         if block.column == 0 {
             add("Move to Right Column", "rectangle.righthalf.inset.filled", shortcut: "⌃⌘→") { model.moveBlocks([id], toColumn: 1) }
         } else {
             add("Move to Left Column", "rectangle.lefthalf.inset.filled", shortcut: "⌃⌘←") { model.moveBlocks([id], toColumn: 0) }
         }
+        // A note with several pages: to the end of the page before or after.
+        if model.currentPage > 0 {
+            add("Move to Previous Page", "arrow.left.to.line") { model.moveBlocks(model.rowsForPageMove(id), toPage: model.currentPage - 1) }
+        }
+        if model.currentPage < model.pageCount - 1 {
+            add("Move to Next Page", "arrow.right.to.line") { model.moveBlocks(model.rowsForPageMove(id), toPage: model.currentPage + 1) }
+        }
         entries.append(.divider())
         add("Move Up", "arrow.up", shortcut: "⌃⌘↑") { model.moveBlock(id, by: -1) }
         add("Move Down", "arrow.down", shortcut: "⌃⌘↓") { model.moveBlock(id, by: 1) }
-        if block.type != .image {
+        if !block.type.isMedia {
             let title = block.detail.isEmpty ? "Add Nested Text" : (model.isDetailExpanded(id) ? "Hide Nested Text" : "Show Nested Text")
             add(title, "text.alignleft", shortcut: "⌥⌘N") {
                 if block.detail.isEmpty || !model.isDetailExpanded(id) {
@@ -61,7 +74,7 @@ enum RowMenu {
             }
         }
         entries.append(.divider())
-        add("Delete Row", "trash", destructive: true) { model.deleteBlock(id) }
+        add(block.type == .table ? "Delete Table" : "Delete Row", "trash", destructive: true) { model.deleteBlock(id) }
         return entries
     }
 

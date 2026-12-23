@@ -116,6 +116,22 @@ enum ImageDrop {
         return result
     }
 
+    /// The files in a SwiftUI drop.
+    @MainActor
+    static func fileURLs(from providers: [NSItemProvider]) async -> [URL] {
+        var urls: [URL] = []
+        for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            if let url = await fileURL(from: provider) { urls.append(url) }
+        }
+        return urls
+    }
+
+    /// Markdown files on a drag's pasteboard.
+    static func markdownFiles(_ pasteboard: NSPasteboard) -> [URL] {
+        (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? [])
+            .filter(MarkdownDocument.isReadable)
+    }
+
     @MainActor
     private static func fileURL(from provider: NSItemProvider) async -> URL? {
         await withCheckedContinuation { continuation in

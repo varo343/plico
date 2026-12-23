@@ -14,6 +14,7 @@ import Testing
         names += FontFamilyPreset.allCases.map(\.symbol)
         names += OutlookImportScope.allCases.map(\.symbol)
         names += SettingsPane.allCases.map(\.symbol)
+        names += Integration.allCases.map(\.symbol)
         names += ["pin", "pin.fill", "pin.slash", "trash", "plus.square.on.square", "sidebar.left", "flag",
                   "flag.checkered", "calendar", "arrow.up.arrow.down", "arrow.clockwise", "arrow.uturn.backward",
                   "square.and.pencil", "envelope", "envelope.open", "xmark.circle", "square.and.arrow.up", "link",

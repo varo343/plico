@@ -28,6 +28,10 @@ struct NoteEditorView: View {
     @State private var preview: ImagePreview?
     /// A row's attached picture being dragged (out between rows, or onto another row).
     @State private var attachmentDrag: AttachmentDrag?
+    /// The editor's visible width: wide tables grow into the margin beside the text.
+    @State private var viewportWidth: CGFloat = 0
+
+    private static let topAnchor = "note-top"
 
     var body: some View {
         VStack(spacing: 0) {
@@ -35,12 +39,14 @@ struct NoteEditorView: View {
                 SaveErrorBanner(message: error, retry: { model.flush() }, copy: {
                     // Recovery path: get the text out even if the store keeps failing.
                     NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(NoteExport.markdown(model.note), forType: .string)
+                    NSPasteboard.general.setString(NoteExport.markdown(model.fullNote), forType: .string)
                 })
             }
+            ScrollViewReader { scroller in
             ScrollView {
                 VStack(alignment: .leading, spacing: SNSpacing.m) {
                     TextField("Title", text: Binding(get: { model.note.title }, set: model.setTitle), axis: .vertical)
+                        .id(Self.topAnchor)
                         .font(SNFont.title)
                         .foregroundStyle(SNColor.textPrimary)
                         .textFieldStyle(.plain)
@@ -66,6 +72,9 @@ struct NoteEditorView: View {
                             }
                         }
                     }
+                    // Tables may grow past the text into the right margin (not into
+                    // the other column of a two-column note).
+                    .environment(\.tableOverflow, columns.count > 1 ? 0 : tableOverflow)
                     // The line between the columns, as tall as the taller one.
                     .overlay {
                         if columns.count > 1 {
@@ -84,6 +93,10 @@ struct NoteEditorView: View {
                     .snAnimation(SNMotion.snappy, value: dropTarget)
                     // Opening or closing nested text moves the rows below with it.
                     .snAnimation(SNMotion.snappy, value: model.expandedDetails)
+                    // Each page is its own sheet under the note's title: it comes
+                    // in from the side it's turned from.
+                    .modifier(PageSheet(forward: model.turnsForward))
+                    .id(model.currentPage)
 
                     // Clicking below the blocks continues writing at the end of the
                     // column above. Its height also lets the last line scroll clear
@@ -119,7 +132,11 @@ struct NoteEditorView: View {
                 .frame(maxWidth: .infinity)
                 .snAnimation(SNMotion.snappy, value: isWide)
             }
+            // A page turned to starts at its top.
+            .onChange(of: model.currentPage) { scroller.scrollTo(Self.topAnchor, anchor: .top) }
+            }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
         .overlay {
             if let preview {
                 ImageLightbox(preview: preview) { self.preview = nil }
@@ -150,11 +167,12 @@ struct NoteEditorView: View {
             // caret moving to another row, a drag) doesn't re-render it.
             focusRequest: model.focusRequest?.blockID == block.id ? model.focusRequest : nil,
             model: model,
-            drag: drag?.blockID == block.id ? drag : nil,
+            drag: drag?.ids.contains(block.id) == true ? drag : nil,
             shift: previewShift(of: block.id, order: order),
             tracker: selectionTracker,
             rangeHighlight: highlight,
             isRangeSelecting: model.rangeSelection != nil,
+            isRowSelected: model.selectedRowIDs.contains(block.id),
             isNestTarget: nestTarget == block.id,
             nestsPicture: nestTarget == block.id && (attachmentDrag != nil || drag.map { drag in model.note.blocks.first { $0.id == drag.blockID }?.type == .image } == true),
             onDragChanged: { dragChanged(block.id, $0) },
@@ -181,9 +199,9 @@ struct NoteEditorView: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.blocksSpace)) } action: { [geometry] frame in
             geometry.liveFrames[block.id] = frame
         }
-        .zIndex(drag?.blockID == block.id ? 1 : 0)
+        .zIndex(drag?.ids.contains(block.id) == true ? 1 : 0)
         // See-through while hovering a row it would nest into.
-        .opacity(drag?.blockID == block.id && (nestTarget != nil || startsColumn) ? 0.7 : 1)
+        .opacity(drag?.ids.contains(block.id) == true && (nestTarget != nil || startsColumn) ? 0.7 : 1)
     }
 
     // MARK: Block drag
@@ -197,6 +215,14 @@ struct NoteEditorView: View {
     private static let twoColumnWidth: CGFloat = 1200
 
     private var isWide: Bool { model.note.hasColumns || previewsNewColumn }
+
+    /// Room right of the text a table may take: the margin up to a little
+    /// short of the editor's edge.
+    private var tableOverflow: CGFloat {
+        let column = isWide ? Self.twoColumnWidth : Self.oneColumnWidth
+        let margin = max(viewportWidth - column, 0) / 2
+        return max(margin + SNSpacing.xl + SNSpacing.xs - SNSpacing.m, 0)
+    }
 
     private var blockFrames: [UUID: CGRect] { geometry.blockFrames }
     /// Where the blocks are (both columns), in the blocks' coordinate space.
@@ -239,8 +265,10 @@ struct NoteEditorView: View {
         let copies = NSEvent.modifierFlags.contains(.option)
         if drag?.blockID != id {
             geometry.freeze()
+            // Started on a selected row: every selected row comes along.
             drag = BlockDrag(blockID: id, startY: value.startLocation.y, currentY: value.location.y,
-                             startX: value.startLocation.x, currentX: value.location.x, isCopy: copies)
+                             startX: value.startLocation.x, currentX: value.location.x, isCopy: copies,
+                             groupIDs: model.dragGroup(for: id))
             NSCursor.closedHand.push()
         } else {
             drag?.currentY = value.location.y
@@ -257,37 +285,42 @@ struct NoteEditorView: View {
             return
         }
         let ordered = frames(inColumn: column(at: point.x))
-        let isPicture = model.note.blocks.first { $0.id == id }?.type == .image
+        let draggedType = model.note.blocks.first { $0.id == id }?.type
+        let isPicture = draggedType == .image
+        let ids = drag?.ids ?? [id]
         // Over the middle of a row: tuck it in there (a picture is attached to
-        // a row without one). Near a row's edge: reorder. A copy only goes between rows.
-        let nest = copies ? nil : DropResolver.nestTarget(pointerY: point.y, frames: ordered, dragged: id).flatMap { target in
+        // a row without one). Near a row's edge: reorder. A copy, or several
+        // rows, only go between rows; so does a table, which can't be nested.
+        let nest = copies || ids.count > 1 || draggedType == .table ? nil
+            : DropResolver.nestTarget(pointerY: point.y, frames: ordered, dragged: id).flatMap { target in
             let accepts = isPicture ? BlockEditing.canAttachImage(model.note, to: target)
-                : model.note.blocks.first { $0.id == target }?.type != .image
+                : model.note.blocks.first { $0.id == target }?.type.isMedia == false
             return accepts ? target : nil
         }
         if nest != nestTarget { nestTarget = nest }
         // Within its own column, a drop next to itself is no move; in the other
         // one (or for a copy), every gap is.
-        let target = nest != nil ? nil : ordered.contains(where: { $0.id == id }) && !copies
-            ? DropResolver.target(pointerY: point.y, frames: ordered, dragged: id)
-            : DropResolver.insertion(pointerY: point.y, frames: ordered)
+        let target = nest != nil ? nil : ordered.contains(where: { ids.contains($0.id) }) && !copies
+            ? DropResolver.target(pointerY: point.y, frames: ordered, dragged: ids)
+            : DropResolver.insertion(pointerY: point.y, frames: copies ? ordered : ordered.filter { !ids.contains($0.id) })
         let newTarget = target.map { DropTarget(itemID: $0.id, placeAfter: $0.placeAfter) }
         if newTarget != dropTarget { dropTarget = newTarget }
     }
 
     private func dragEnded(_ id: UUID) {
+        let ids = drag?.ids ?? [id]
         if drag?.isCopy == true {
             if startsColumn {
-                model.duplicateBlock(id, toColumn: 1)
+                model.duplicateBlocks(ids, toColumn: 1)
             } else if let target = dropTarget {
-                model.duplicateBlock(id, relativeTo: target.itemID, placeAfter: target.placeAfter)
+                model.duplicateBlocks(ids, relativeTo: target.itemID, placeAfter: target.placeAfter)
             }
         } else if startsColumn {
-            model.moveBlocks([id], toColumn: 1)
+            model.moveBlocks(ids, toColumn: 1)
         } else if let nestTarget {
             model.nestBlock(id, into: nestTarget)
         } else if let target = dropTarget {
-            model.moveBlock(id, relativeTo: target.itemID, placeAfter: target.placeAfter)
+            model.moveBlocks(ids, relativeTo: target.itemID, placeAfter: target.placeAfter)
         }
         drag = nil
         geometry.thaw()
@@ -313,8 +346,10 @@ struct NoteEditorView: View {
             return
         }
         let ordered = frames(inColumn: column(at: value.location.x))
-        // Over the middle of another row: into its nested text. Elsewhere: out, as a row.
+        // Over the middle of another row: into its nested text (a table takes
+        // none). Elsewhere: out, as a row.
         let nest = DropResolver.nestTarget(pointerY: y, frames: ordered, dragged: id)
+            .flatMap { target in model.note.blocks.first { $0.id == target }?.type == .table ? nil : target }
         if nest != nestTarget { nestTarget = nest }
         let target = nest == nil ? DropResolver.insertion(pointerY: y, frames: ordered) : nil
         let newTarget = target.map { DropTarget(itemID: $0.id, placeAfter: $0.placeAfter) }
@@ -385,6 +420,16 @@ struct NoteEditorView: View {
 
     private func dropImages(_ providers: [NSItemProvider], at target: ImageDropTarget) {
         Task {
+            // Markdown files: their content goes in where they're dropped.
+            let markdown = await ImageDrop.fileURLs(from: providers).filter(MarkdownDocument.isReadable)
+            if !markdown.isEmpty {
+                switch target {
+                case .row(let row): model.insertMarkdownFiles(markdown, relativeTo: row.itemID, placeAfter: row.placeAfter)
+                case .newColumn:
+                    if let last = model.note.blocks.last { model.insertMarkdownFiles(markdown, relativeTo: last.id, placeAfter: true) }
+                }
+                return
+            }
             let images = await ImageDrop.images(from: await ImageDrop.data(from: providers))
             switch target {
             case .row(let row): model.insertImages(images, relativeTo: row.itemID, placeAfter: row.placeAfter)
@@ -493,9 +538,13 @@ struct NoteEditorView: View {
     /// How far a block slides to make room for the dragged one (live preview),
     /// within one column.
     private func previewShift(of id: UUID, order: [UUID]) -> CGFloat {
-        guard let drag, !drag.isCopy, !startsColumn, let height = blockFrames[drag.blockID]?.height else { return 0 }
+        guard let drag, !drag.isCopy, !startsColumn else { return 0 }
+        // Room for every dragged row of this column.
+        let heights = drag.ids.filter(order.contains).compactMap { blockFrames[$0]?.height }
+        guard !heights.isEmpty else { return 0 }
+        let gap = heights.reduce(0) { $0 + $1 + SNSpacing.xxs }
         let target = dropTarget.map { DropResolver.Target(id: $0.itemID, placeAfter: $0.placeAfter) }
-        return DropResolver.previewOffset(of: id, order: order, dragged: drag.blockID, target: target, gap: height + SNSpacing.xxs)
+        return DropResolver.previewOffset(of: id, order: order, dragged: drag.ids, target: target, gap: gap)
     }
 
     /// 1-based numbers for consecutive numbered items at the same indent
@@ -609,7 +658,7 @@ struct NewColumnIndicator: View {
                 VStack(spacing: 4) {
                     Image(systemName: "rectangle.split.2x1")
                         .font(.system(size: 16, weight: .medium))
-                        .symbolEffect(.bounce, value: isActive)
+                        .iconMotion(for: "rectangle.split.2x1", on: isActive)
                     Text(isActive ? "Release for a new column" : "New column")
                         .font(.system(size: 11, weight: .semibold))
                         .multilineTextAlignment(.center)
@@ -628,8 +677,7 @@ struct NewColumnIndicator: View {
 struct NewColumnRail: View {
     var body: some View {
         VStack(spacing: SNSpacing.xs) {
-            Image(systemName: "rectangle.split.2x1")
-                .font(.system(size: 11, weight: .semibold))
+            MotionIcon(symbol: "rectangle.split.2x1", size: 11, weight: .semibold, hover: true)
             Capsule()
                 .fill(SNColor.focusRing.opacity(0.35))
                 .frame(width: 3)
@@ -647,8 +695,7 @@ struct CopyDragPreview: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: "plus.circle.fill")
-                .font(.system(size: 13, weight: .semibold))
+            MotionIcon(symbol: "plus.circle.fill", size: 13, weight: .semibold, onAppear: true)
                 .foregroundStyle(SNColor.focusRing)
             if let image = block.image, let picture = NoteImageCache.picture(for: image) {
                 Image(nsImage: picture).resizable().aspectRatio(contentMode: .fit).frame(height: 32)
@@ -734,15 +781,13 @@ struct ImageLightbox: View {
         .overlay(alignment: .topTrailing) {
             HStack(spacing: SNSpacing.xs) {
                 Button(action: openInPreview) {
-                    Image(systemName: "arrow.up.forward.app")
-                        .font(.system(size: 13, weight: .semibold))
+                    MotionIcon(symbol: "arrow.up.forward.app", size: 13, weight: .semibold, hover: true)
                         .frame(width: 30, height: 30)
                 }
                 .hoverLabel("Open in Preview")
                 .accessibilityLabel("Open in Preview")
                 Button(action: close) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .semibold))
+                    MotionIcon(symbol: "xmark", size: 13, weight: .semibold, hover: true)
                         .frame(width: 30, height: 30)
                 }
                 .keyboardShortcut(.cancelAction)
@@ -781,6 +826,9 @@ struct BlockDrag: Equatable {
     var currentX: CGFloat = 0
     /// ⌥ is held: the drop makes a copy and the row itself stays put.
     var isCopy = false
+    /// Every row moving, in order (the selected rows), when more than the one grabbed.
+    var groupIDs: [UUID] = []
+    var ids: [UUID] { groupIDs.count > 1 ? groupIDs : [blockID] }
     var offset: CGFloat { currentY - startY }
     var offsetX: CGFloat { currentX - startX }
 }
@@ -822,6 +870,8 @@ private struct BlockRow: View, @MainActor Equatable {
     let tracker: BlockSelectionTracker
     let rangeHighlight: Range<Int>?
     let isRangeSelecting: Bool
+    /// Picked by a click on its grip: shown selected as a whole.
+    let isRowSelected: Bool
     /// A block dragged over this row would become its nested text (or, for
     /// a picture, be attached to it).
     let isNestTarget: Bool
@@ -842,6 +892,8 @@ private struct BlockRow: View, @MainActor Equatable {
     /// Pointer over the row's SwiftUI parts (grip, gutter) or over its text.
     @State private var isHovered = false
     @State private var isTextHovered = false
+    /// The grip is being dragged (its click must not also select the row).
+    @State private var isGripDragging = false
 
     private static let indentWidth: CGFloat = 22
     private static let gutterWidth: CGFloat = 24
@@ -849,8 +901,10 @@ private struct BlockRow: View, @MainActor Equatable {
     /// stays aligned with the title and nothing shifts when the handle appears.
     static let handleSpace: CGFloat = 26
 
-    /// Being moved (follows the pointer). A ⌥-drag copy leaves the row in place.
-    private var isDragged: Bool { drag?.blockID == block.id && drag?.isCopy != true }
+    /// Being moved (follows the pointer), alone or with the other selected rows
+    /// (the editor passes `drag` only to the rows it moves). A ⌥-drag copy
+    /// leaves the rows in place.
+    private var isDragged: Bool { drag != nil && drag?.isCopy != true }
     private var isMenuOpen: Bool { model.menuRowID == block.id }
 
     private func openMenu(_ event: NSEvent, textView: NSTextView? = nil) {
@@ -875,7 +929,8 @@ private struct BlockRow: View, @MainActor Equatable {
         lhs.block == rhs.block && lhs.number == rhs.number && lhs.defaults == rhs.defaults
             && lhs.focusRequest == rhs.focusRequest && lhs.model === rhs.model && lhs.drag == rhs.drag
             && lhs.shift == rhs.shift && lhs.tracker === rhs.tracker && lhs.rangeHighlight == rhs.rangeHighlight
-            && lhs.isRangeSelecting == rhs.isRangeSelecting && lhs.isNestTarget == rhs.isNestTarget
+            && lhs.isRangeSelecting == rhs.isRangeSelecting && lhs.isRowSelected == rhs.isRowSelected
+            && lhs.isNestTarget == rhs.isNestTarget
             && lhs.nestsPicture == rhs.nestsPicture && lhs.isAttachmentDragged == rhs.isAttachmentDragged
     }
 
@@ -883,19 +938,34 @@ private struct BlockRow: View, @MainActor Equatable {
         let style = BlockTextStyle(type: block.type, defaults: defaults, isChecked: block.isChecked)
         HStack(alignment: .top, spacing: 6) {
             BlockDragHandle(
-                visibility: isHovered || isTextHovered || isDragged || isMenuOpen ? .full : (model.activeBlockID == block.id ? .hint : .hidden),
-                isDragging: isDragged || isMenuOpen,
+                visibility: isHovered || isTextHovered || isDragged || isMenuOpen || isRowSelected
+                    ? .full : (model.activeBlockID == block.id ? .hint : .hidden),
+                isDragging: isDragged || isMenuOpen || isRowSelected,
                 height: style.lineHeight,
                 moveUp: { model.moveBlock(block.id, by: -1) },
                 moveDown: { model.moveBlock(block.id, by: 1) }
             )
             .gesture(
                 DragGesture(minimumDistance: 2, coordinateSpace: .named("SmartNotes.blocks"))
-                    .onChanged(onDragChanged)
-                    .onEnded { _ in onDragEnded() }
+                    .onChanged { value in
+                        if !isGripDragging { isGripDragging = true }
+                        onDragChanged(value)
+                    }
+                    .onEnded { _ in
+                        onDragEnded()
+                        // After the click handler of the same mouse-up has seen it.
+                        DispatchQueue.main.async { isGripDragging = false }
+                    }
             )
+            // A click selects the whole row (⇧-click: the rows up to it) and
+            // brings up the formatting bar. Not the mouse-up ending a drag.
+            .simultaneousGesture(TapGesture().onEnded {
+                guard !isGripDragging else { return }
+                model.selectRow(block.id, extending: NSEvent.modifierFlags.contains(.shift))
+            })
+            .accessibilityAction(named: "Select Row") { model.selectRow(block.id) }
             .overlay { rowMenuCatcher }
-            .hoverLabel("Drag to move · ⌥ drag to duplicate · right click for more")
+            .hoverLabel("Click to select · drag to move · ⌥ drag to duplicate · right click for more")
 
             VStack(alignment: .leading, spacing: SNSpacing.xxs) {
                 if block.type == .image {
@@ -916,6 +986,10 @@ private struct BlockRow: View, @MainActor Equatable {
                     )
                     .overlay { rowMenuCatcher }
                 }
+                if block.type == .table, let table = block.table {
+                    // Cells have their own menu (right click): the row menu stays on the grip.
+                    TableBlockView(blockID: block.id, table: table, defaults: defaults, model: model)
+                }
                 HStack(alignment: .top, spacing: SNSpacing.xxs) {
                     gutter(style: style)
                     BlockTextView(
@@ -927,11 +1001,13 @@ private struct BlockRow: View, @MainActor Equatable {
                         actions: actions,
                         tracker: tracker,
                         rangeHighlight: rangeHighlight,
-                        isRangeSelecting: isRangeSelecting
+                        isRangeSelecting: isRangeSelecting,
+                        isWholeRowSelected: isRowSelected
                     )
                     .overlay(alignment: .topLeading) {
-                        // A picture's caption is invisible until it has text or the caret.
-                        if block.type == .image, block.content.isEmpty, model.activeBlockID == block.id {
+                        // A picture's or table's caption is invisible until it has text or the caret.
+                        if block.type.isMedia, block.content.isEmpty, model.activeBlockID == block.id,
+                           model.activeTableCell?.blockID != block.id {
                             Text("Add a caption")
                                 .font(.system(size: style.baseSize))
                                 .foregroundStyle(SNColor.textSecondary.opacity(0.7))
@@ -940,7 +1016,7 @@ private struct BlockRow: View, @MainActor Equatable {
                                 .accessibilityHidden(true)
                         }
                     }
-                    if block.type != .image {
+                    if !block.type.isMedia {
                         BlockTagControl(tag: block.tag, blockID: block.id, model: model, isRowHovered: isHovered || isTextHovered,
                                         isRowActive: model.activeBlockID == block.id)
                             .frame(height: style.lineHeight)
@@ -990,8 +1066,9 @@ private struct BlockRow: View, @MainActor Equatable {
         .padding(.top, block.type.isHeading ? SNSpacing.xs : 0)
         // The dragged block lifts and follows the pointer.
         .background {
-            // Right-clicked: the row its menu acts on, in the menu's own hover grey.
-            if isMenuOpen {
+            // Picked by its grip, or right-clicked (the row its menu acts on):
+            // the whole row in the menus' hover grey.
+            if isRowSelected || isMenuOpen {
                 RoundedRectangle(cornerRadius: 8)
                     .fill(SNColor.borderSubtle.opacity(0.6))
                     .padding(.horizontal, -8)
@@ -1003,7 +1080,9 @@ private struct BlockRow: View, @MainActor Equatable {
                     .fill(SNColor.accentSun.opacity(0.6))
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(SNColor.focusRing.opacity(0.5), lineWidth: 1.5))
                     .overlay(alignment: .bottomTrailing) {
-                        Label(nestsPicture ? "Attach picture" : "Nest inside", systemImage: nestsPicture ? "photo" : "text.alignleft")
+                        Label { Text(nestsPicture ? "Attach picture" : "Nest inside") } icon: {
+                            MotionIcon(symbol: nestsPicture ? "photo" : "text.alignleft", size: nil, onAppear: true)
+                        }
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(SNColor.focusRing)
                             .padding(.horizontal, 7)
@@ -1025,6 +1104,7 @@ private struct BlockRow: View, @MainActor Equatable {
         }
         .snAnimation(SNMotion.hover, value: isNestTarget)
         .snAnimation(SNMotion.hover, value: isMenuOpen)
+        .snAnimation(SNMotion.hover, value: isRowSelected)
         .scaleEffect(isDragged ? 1.015 : 1)
         .offset(x: isDragged ? (drag?.offsetX ?? 0) : 0, y: isDragged ? (drag?.offset ?? 0) : shift)
         // The dragged block tracks the pointer exactly; only the others animate.
@@ -1039,7 +1119,12 @@ private struct BlockRow: View, @MainActor Equatable {
             onSelectionChange: { [model] in model.updateSelection(blockID: id, range: $0) },
             onEnter: { [model] in model.splitBlock(id, atUTF16Offset: $0) },
             onBackspaceAtStart: { [model] in model.mergeBlockWithPrevious(id) },
-            onExitUp: { [model] in model.focusPrevious(before: id) },
+            // A table's caption: ↑ goes back into the table's last row.
+            onExitUp: { [model] in
+                guard model.note.blocks.first(where: { $0.id == id })?.type == .table else { return model.focusPrevious(before: id) }
+                model.focusTableFromCaption(id)
+                return true
+            },
             onExitDown: { [model] in model.focusNext(after: id) },
             onIndent: { [model] in model.indentBlock(id, by: $0) },
             onToggleMark: { [model] in model.toggleMark($0, blockID: id, range: $1) },
@@ -1057,7 +1142,7 @@ private struct BlockRow: View, @MainActor Equatable {
             onSlashConfirm: { [model] in model.applySlashCommand() },
             onSlashDismiss: { [model] in model.dismissSlashMenu() },
             onHoverChange: { isTextHovered = $0 },
-            nestedTextMenuTitle: block.type == .image ? nil
+            nestedTextMenuTitle: block.type.isMedia ? nil
                 : block.detail.isEmpty ? "Add Nested Text" : (isDetailExpanded ? "Hide Nested Text" : "Show Nested Text"),
             onNestedText: { [model] in
                 if block.detail.isEmpty || !model.isDetailExpanded(id) {
@@ -1086,8 +1171,7 @@ private struct BlockRow: View, @MainActor Equatable {
                     .accessibilityHidden(true)
             case .checklistItem:
                 Button { model.toggleChecked(block.id) } label: {
-                    Image(systemName: block.isChecked ? "checkmark.square.fill" : "square")
-                        .font(.system(size: style.baseSize))
+                    MotionIcon(symbol: block.isChecked ? "checkmark.square.fill" : "square", size: style.baseSize)
                         .foregroundStyle(block.isChecked ? SNColor.focusRing : SNColor.textSecondary)
                         .contentTransition(.symbolEffect(.replace))
                         .symbolEffect(.bounce, value: block.isChecked)
@@ -1125,6 +1209,7 @@ private struct BlockRow: View, @MainActor Equatable {
         case .quote: "Quote"
         case .paragraph: "Paragraph"
         case .image: "Image caption"
+        case .table: "Table caption"
         }
     }
 }
@@ -1142,8 +1227,7 @@ private struct NestedTextToggle: View {
     var body: some View {
         Button(action: toggle) {
             HStack(spacing: 3) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .bold))
+                MotionIcon(symbol: "chevron.right", size: 9, weight: .bold)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
                 MotionIcon(symbol: hasDetail ? "text.alignleft" : "text.badge.plus", size: 11.5)
             }
@@ -1371,7 +1455,9 @@ private struct NoteImageView: View {
             if let image, let picture = NoteImageCache.picture(for: image) {
                 sized(picture)
             } else {
-                Label("This picture can't be shown", systemImage: "photo.badge.exclamationmark")
+                Label { Text("This picture can't be shown") } icon: {
+                    MotionIcon(symbol: "photo.badge.exclamationmark", size: nil, hover: true, onAppear: true)
+                }
                     .font(SNFont.secondary)
                     .foregroundStyle(SNColor.textSecondary)
                     .frame(maxWidth: .infinity, minHeight: 60)
@@ -1525,7 +1611,7 @@ private struct SaveErrorBanner: View {
 
     var body: some View {
         HStack(spacing: SNSpacing.s) {
-            Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
+            MotionIcon(symbol: "exclamationmark.triangle.fill", size: nil, hover: true, onAppear: true).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Couldn't save this note").font(SNFont.rowTitle)
                 Text("Your changes are kept in this window. \(message)").font(SNFont.secondary)
@@ -1548,4 +1634,24 @@ private struct SaveErrorBanner: View {
 extension BlockType {
     var isHeading: Bool { self == .heading1 || self == .heading2 || self == .heading3 }
     var hasGutter: Bool { isListLike || self == .quote }
+}
+
+
+/// Turning a page of a note kept as a book: the new page slides in from the
+/// side it's turned from and fades up. It's laid out in place first and only
+/// then moved: the rows' text views, set down during an animation, flew in
+/// from the corner of the note.
+private struct PageSheet: ViewModifier {
+    let forward: Bool
+    @State private var isSettled = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: isSettled || reduceMotion ? 0 : (forward ? 36 : -36))
+            .opacity(isSettled || reduceMotion ? 1 : 0)
+            .onAppear {
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { isSettled = true }
+            }
+    }
 }

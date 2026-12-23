@@ -60,6 +60,14 @@ import Testing
         try #require(items(id, editor).first { $0.title == title }).action()
     }
 
+    /// The grip of a table offers copying the whole table (rich) and its Markdown.
+    @Test func aTableRowOffersCopyTable() throws {
+        let table = NoteTable(rows: [[RichText(plain: "a")]], hasHeaderRow: false)
+        let editor = try makeEditor([NoteBlock(type: .table, rank: "a", content: .empty, table: table)])
+        let titles = items(editor.note.blocks[0].id, editor).map(\.title)
+        #expect(titles.starts(with: ["Duplicate", "Copy Table", "Copy as Markdown"]) && !titles.contains("Copy Row"))
+    }
+
     @Test func menuOffersTheRowTools() throws {
         let editor = try makeEditor([NoteBlock(rank: "a", content: RichText(plain: "One")), NoteBlock(rank: "b", content: RichText(plain: "Two"))])
         let id = editor.note.blocks[0].id

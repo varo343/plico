@@ -35,7 +35,7 @@ public enum OutlookAuthError: Error, Equatable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .notConfigured: "Add your app's client ID in Settings ▸ Outlook first."
+        case .notConfigured: "Add your app's client ID in Settings ▸ Integrations ▸ Outlook first."
         case .cancelled: "Sign-in was cancelled."
         case .stateMismatch, .missingCode: "The sign-in response was not valid. Please try again."
         case .authorizationFailed(let message): "Microsoft sign-in failed: \(message)"

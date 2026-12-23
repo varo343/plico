@@ -30,8 +30,16 @@ public struct NoteBlock: Identifiable, Hashable, Sendable {
     /// The width the picture is shown at, in points (resized by dragging its
     /// corner); nil shows it at its own size, never wider than the column.
     public var imageWidth: Double?
+    /// The grid of a `.table` block (its text is the caption); nil otherwise.
+    public var table: NoteTable?
+    /// Which page of the note the block is on: 0 is the first (the only one
+    /// in most notes). A note with several pages reads like a book.
+    public var page: Int {
+        didSet { page = Self.clampPage(page) }
+    }
 
     public static let maxColumn = 1
+    public static let maxPage = 998
 
     public init(
         id: UUID = UUID(),
@@ -44,7 +52,9 @@ public struct NoteBlock: Identifiable, Hashable, Sendable {
         detail: RichText = .empty,
         column: Int = 0,
         image: NoteImage? = nil,
-        imageWidth: Double? = nil
+        imageWidth: Double? = nil,
+        table: NoteTable? = nil,
+        page: Int = 0
     ) {
         self.id = id
         self.type = type
@@ -57,6 +67,12 @@ public struct NoteBlock: Identifiable, Hashable, Sendable {
         self.column = Self.clampColumn(column)
         self.image = image
         self.imageWidth = imageWidth
+        self.table = table
+        self.page = Self.clampPage(page)
+    }
+
+    private static func clampPage(_ page: Int) -> Int {
+        min(max(page, 0), maxPage)
     }
 
     private static func clampColumn(_ column: Int) -> Int {
@@ -81,8 +97,9 @@ public struct Note: Identifiable, Hashable, Sendable {
     public var dueDate: LocalDay?
     public var manualRank: String
     public var sourceExternalItemId: UUID?
-    /// Always kept in reading order: the left column top to bottom, then the
-    /// right one. Ranks rise in that same order (see `ordered(_:)`).
+    /// Always kept in reading order: page by page, and on each page the left
+    /// column top to bottom, then the right one. Ranks rise in that same
+    /// order (see `ordered(_:)`).
     public var blocks: [NoteBlock] {
         didSet { blocks = Self.ordered(blocks) }
     }
@@ -118,13 +135,28 @@ public struct Note: Identifiable, Hashable, Sendable {
     /// Whether the body is split into two columns.
     public var hasColumns: Bool { blocks.contains { $0.column > 0 } }
 
-    /// Blocks sorted by column, then by rank. A right column with no left one
-    /// becomes the only column. Ranks are renumbered when they don't rise
-    /// through the columns, so inserting between two neighbours always works.
+    /// How many pages the note has (at least one).
+    public var pageCount: Int { (blocks.map(\.page).max() ?? 0) + 1 }
+
+    /// The blocks of each page, in reading order (empty pages included).
+    public var pages: [[NoteBlock]] {
+        var pages = Array(repeating: [NoteBlock](), count: pageCount)
+        for block in blocks { pages[block.page].append(block) }
+        return pages
+    }
+
+    /// Blocks sorted by page, column, then rank. On a page, a right column
+    /// with no left one becomes the only column. Ranks are renumbered when
+    /// they don't rise through the pages and columns, so inserting between
+    /// two neighbours always works.
     static func ordered(_ blocks: [NoteBlock]) -> [NoteBlock] {
-        var sorted = blocks.sorted { ($0.column, $0.rank) < ($1.column, $1.rank) }
-        if let first = sorted.first, first.column > 0 {
-            for index in sorted.indices { sorted[index].column = 0 }
+        var sorted = blocks.sorted { ($0.page, $0.column, $0.rank) < ($1.page, $1.column, $1.rank) }
+        for index in sorted.indices where sorted[index].column > 0 {
+            let page = sorted[index].page
+            if index == 0 || sorted[index - 1].page != page {
+                // The page's first block is in the right column: the page has only that one.
+                for other in sorted.indices where sorted[other].page == page { sorted[other].column = 0 }
+            }
         }
         guard zip(sorted, sorted.dropFirst()).contains(where: { $0.rank > $1.rank }) else { return sorted }
         for (index, rank) in zip(sorted.indices, Rank.evenlySpaced(sorted.count)) { sorted[index].rank = rank }
@@ -160,7 +192,7 @@ public struct Note: Identifiable, Hashable, Sendable {
             sourceExternalItemId: sourceExternalItemId,
             blocks: blocks.map {
                 NoteBlock(type: $0.type, rank: $0.rank, content: $0.content, isChecked: $0.isChecked, indentLevel: $0.indentLevel, tag: $0.tag,
-                          detail: $0.detail, column: $0.column, image: $0.image, imageWidth: $0.imageWidth)
+                          detail: $0.detail, column: $0.column, image: $0.image, imageWidth: $0.imageWidth, table: $0.table, page: $0.page)
             }
         )
     }

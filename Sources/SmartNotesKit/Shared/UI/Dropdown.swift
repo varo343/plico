@@ -249,12 +249,10 @@ struct SNMenuList: View {
                     if let icon = item.icon {
                         switch iconStyle {
                         case .plain:
-                            Image(systemName: icon).font(.system(size: 12, weight: .medium)).frame(width: 18)
-                                .iconMotion(for: icon, on: isHighlighted)
+                            SymbolGlyph(symbol: icon, active: isHighlighted).font(.system(size: 12, weight: .medium)).frame(width: 18)
                         case .tile:
-                            Image(systemName: icon)
+                            SymbolGlyph(symbol: icon, active: isHighlighted)
                                 .font(.system(size: 11.5, weight: .medium))
-                                .iconMotion(for: icon, on: isHighlighted)
                                 .frame(width: 24, height: 22)
                                 .background(SNColor.canvas, in: RoundedRectangle(cornerRadius: 6))
                                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(SNColor.borderSubtle))
@@ -268,9 +266,10 @@ struct SNMenuList: View {
                 }
                 Image(systemName: "checkmark")
                     .font(.system(size: 11, weight: .bold))
+                    .iconMotion(for: "checkmark", on: isHighlighted && item.isChecked)
                     .opacity(item.isChecked ? 1 : 0)
             }
-            .foregroundStyle(item.isDestructive ? Color(nsColor: .systemRed) : SNColor.textPrimary)
+            .foregroundStyle(item.isDestructive ? SNColor.destructive : SNColor.textPrimary)
             .padding(.horizontal, iconStyle == .tile ? 6 : 10)
             .padding(.vertical, iconStyle == .tile ? 4 : 6)
             .contentShape(RoundedRectangle(cornerRadius: innerRadius))
@@ -354,6 +353,19 @@ extension View {
 // MARK: - Trigger
 
 /// Product-styled dropdown: any label as the trigger, `SNMenuList` as the menu.
+/// Controls at the bottom of the window (the formatting bar) open their
+/// menus and hover labels above them.
+private struct PopsUpKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var snPopsUp: Bool {
+        get { self[PopsUpKey.self] }
+        set { self[PopsUpKey.self] = newValue }
+    }
+}
+
 struct SNDropdown<Label: View>: View {
     var minWidth: CGFloat = 200
     var shape: SNHighlightShape = .rounded(8)
@@ -369,14 +381,14 @@ struct SNDropdown<Label: View>: View {
     @State private var controller = FloatingPanelController()
     @State private var anchor = AnchorBox()
     @State private var isOpen = false
+    @Environment(\.snPopsUp) private var popsUp
 
     var body: some View {
         Button { isOpen ? controller.close() : open() } label: {
             HStack(spacing: 3) {
                 label()
                 if showsChevron {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8, weight: .bold))
+                    MotionIcon(symbol: "chevron.down", size: 8, weight: .bold)
                         .foregroundStyle(SNColor.textSecondary)
                 }
             }
@@ -391,7 +403,7 @@ struct SNDropdown<Label: View>: View {
         guard let window = anchor.view?.window, let rect = anchor.screenRect else { return }
         controller.onClose = { isOpen = false; onOpenChange(false) }
         controller.show(SNMenuList(entries: entries(), minWidth: minWidth) { controller.close() },
-                        below: rect, in: window, acceptsKey: true)
+                        below: rect, in: window, acceptsKey: true, preferAbove: popsUp)
         isOpen = true
         onOpenChange(true)
     }
@@ -405,6 +417,7 @@ struct SNPopoverButton<Label: View, Panel: View>: View {
     @State private var controller = FloatingPanelController()
     @State private var anchor = AnchorBox()
     @State private var isOpen = false
+    @Environment(\.snPopsUp) private var popsUp
 
     var body: some View {
         Button { isOpen ? controller.close() : open() } label: { label() }
@@ -416,7 +429,8 @@ struct SNPopoverButton<Label: View, Panel: View>: View {
     private func open() {
         guard let window = anchor.view?.window, let rect = anchor.screenRect else { return }
         controller.onClose = { isOpen = false }
-        controller.show(SNFloatingSurface { panel { controller.close() } }.fixedSize().modifier(PopIn()), below: rect, in: window, acceptsKey: true)
+        controller.show(SNFloatingSurface { panel { controller.close() } }.fixedSize().modifier(PopIn()), below: rect, in: window,
+                        acceptsKey: true, preferAbove: popsUp)
         isOpen = true
     }
 }

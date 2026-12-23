@@ -2,9 +2,88 @@ import Foundation
 
 public enum ExternalProvider: String, Codable, CaseIterable, Sendable {
     case outlook
+    /// Work items (User Stories) from Azure DevOps, written to the mentions
+    /// folder by Claude through the Azure DevOps MCP server (see `MentionsFolder`).
+    case azureDevOps
 }
 
-/// Read-only item imported from an external source (an Outlook message).
+/// An Azure DevOps work item's fields, kept with its `ExternalItem` (whose
+/// `subject` is the title, `preview` the latest mention or the description,
+/// `receivedAt` when it last concerned you, `webUrl` its page).
+public struct WorkItemInfo: Codable, Hashable, Sendable {
+    public var id: Int
+    /// "User Story", "Bug", "Task"…
+    public var type: String
+    /// "New", "Active", "Resolved"… as named by the project's process.
+    public var state: String
+    public var project: String?
+    /// The sprint: the last part of the iteration path ("Sprint 42").
+    public var iteration: String?
+    public var areaPath: String?
+    /// 1 (highest) to 4.
+    public var priority: Int?
+    public var storyPoints: Double?
+    public var tags: [String]
+    public var assignedTo: String?
+    /// Why it is listed: assigned to you, @mentioned, or both.
+    public var isAssignedToMe: Bool
+    public var isMentioned: Bool
+    public var mentionedBy: String?
+    public var mentionedAt: Date?
+    public var changedAt: Date?
+
+    public init(
+        id: Int, type: String, state: String, project: String? = nil, iteration: String? = nil, areaPath: String? = nil,
+        priority: Int? = nil, storyPoints: Double? = nil, tags: [String] = [], assignedTo: String? = nil,
+        isAssignedToMe: Bool, isMentioned: Bool, mentionedBy: String? = nil, mentionedAt: Date? = nil, changedAt: Date? = nil
+    ) {
+        self.id = id
+        self.type = type
+        self.state = state
+        self.project = project
+        self.iteration = iteration
+        self.areaPath = areaPath
+        self.priority = priority
+        self.storyPoints = storyPoints
+        self.tags = tags
+        self.assignedTo = assignedTo
+        self.isAssignedToMe = isAssignedToMe
+        self.isMentioned = isMentioned
+        self.mentionedBy = mentionedBy
+        self.mentionedAt = mentionedAt
+        self.changedAt = changedAt
+    }
+
+    /// "Assigned to you", "Mentions you" or both.
+    public var reason: String {
+        switch (isAssignedToMe, isMentioned) {
+        case (true, true): "Assigned · mentions you"
+        case (true, false): "Assigned to you"
+        default: "Mentions you"
+        }
+    }
+
+    /// States in which there's nothing left to do (they sort last).
+    public var isDone: Bool {
+        ["resolved", "closed", "done", "completed", "removed"].contains(state.lowercased())
+    }
+
+    public func encodedData() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(self)
+    }
+
+    public static func decode(from data: Data) throws -> WorkItemInfo {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(WorkItemInfo.self, from: data)
+    }
+}
+
+/// Read-only item imported from an external source (an Outlook message, an
+/// Azure DevOps work item).
 /// Not a `Note`: the user explicitly creates a note from it.
 public struct ExternalItem: Identifiable, Hashable, Sendable {
     public let id: UUID
@@ -24,13 +103,15 @@ public struct ExternalItem: Identifiable, Hashable, Sendable {
     /// Which rule matched, e.g. "flagged". Shown so users know why it appeared.
     public var importRule: String
     public var lastSyncedAt: Date
+    /// An Azure DevOps work item's fields; nil for emails.
+    public var workItem: WorkItemInfo?
 
     public init(
         id: UUID = UUID(), provider: ExternalProvider, accountId: String, externalId: String,
         internetMessageId: String? = nil, subject: String, senderName: String? = nil,
         senderAddress: String? = nil, preview: String, receivedAt: Date, webUrl: URL? = nil,
         isDismissedLocally: Bool = false, isSeenLocally: Bool = false, importRule: String,
-        lastSyncedAt: Date
+        lastSyncedAt: Date, workItem: WorkItemInfo? = nil
     ) {
         self.id = id
         self.provider = provider
@@ -47,6 +128,7 @@ public struct ExternalItem: Identifiable, Hashable, Sendable {
         self.isSeenLocally = isSeenLocally
         self.importRule = importRule
         self.lastSyncedAt = lastSyncedAt
+        self.workItem = workItem
     }
 
     public var dedupeKey: ExternalItemKey {
@@ -85,11 +167,12 @@ public struct ExternalItemDraft: Hashable, Sendable {
     public var receivedAt: Date
     public var webUrl: URL?
     public var importRule: String
+    public var workItem: WorkItemInfo?
 
     public init(
         key: ExternalItemKey, internetMessageId: String? = nil, subject: String,
         senderName: String? = nil, senderAddress: String? = nil, preview: String,
-        receivedAt: Date, webUrl: URL? = nil, importRule: String
+        receivedAt: Date, webUrl: URL? = nil, importRule: String, workItem: WorkItemInfo? = nil
     ) {
         self.key = key
         self.internetMessageId = internetMessageId
@@ -100,6 +183,7 @@ public struct ExternalItemDraft: Hashable, Sendable {
         self.receivedAt = receivedAt
         self.webUrl = webUrl
         self.importRule = importRule
+        self.workItem = workItem
     }
 }
 

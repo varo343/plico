@@ -70,6 +70,9 @@ public enum BlockEditing {
     ///   It never merges across columns: an empty first block of the right
     ///   column goes instead (and the column with it, when it was alone).
     /// - After a picture, the caret moves to its caption (an empty paragraph goes).
+    /// - A table's caption does nothing: a table goes only when deleted on purpose
+    ///   (its menu or the row menu), never by one Backspace too many. After a
+    ///   table, the caret moves to its caption, as after a picture.
     /// Returns nil when there is nothing to do (first block, already a paragraph).
     public static func mergeWithPrevious(_ note: Note, blockID: UUID) throws -> Result? {
         var note = note
@@ -79,6 +82,7 @@ public enum BlockEditing {
         if block.type == .image {
             return block.content.isEmpty ? removing(note, blockID: blockID) : nil
         }
+        if block.type == .table { return nil }
         if block.type != .paragraph {
             note.blocks[index].type = .paragraph
             note.blocks[index].indentLevel = 0
@@ -91,7 +95,7 @@ public enum BlockEditing {
         }
 
         let previous = note.blocks[index - 1]
-        if previous.type == .image {
+        if previous.type.isMedia {
             if isBlank { note.blocks.remove(at: index) }
             return Result(note: note, focusBlockID: previous.id, focusOffset: previous.content.utf16Length)
         }
@@ -116,7 +120,7 @@ public enum BlockEditing {
     /// added with `insertImages`, and removed by deleting its block).
     public static func setType(_ note: Note, blockID: UUID, to type: BlockType) -> Note? {
         guard let index = note.blocks.firstIndex(where: { $0.id == blockID }), note.blocks[index].type != type,
-              type != .image, note.blocks[index].type != .image else { return nil }
+              !type.isMedia, !note.blocks[index].type.isMedia else { return nil }
         var note = note
         note.blocks[index].type = type
         if type != .checklistItem { note.blocks[index].isChecked = false }
@@ -148,7 +152,7 @@ public enum BlockEditing {
         guard blockID != targetID,
               let block = note.blocks.first(where: { $0.id == blockID }),
               let targetIndex = note.blocks.firstIndex(where: { $0.id == targetID }),
-              note.blocks[targetIndex].type != .image else { return nil }
+              !note.blocks[targetIndex].type.isMedia, block.type != .table else { return nil }
         if block.type == .image { return attachImage(note, imageBlockID: blockID, to: targetID) }
         guard block.image == nil || note.blocks[targetIndex].image == nil else { return nil }
         let line = nestedText(from: [PastedParagraph(type: block.type, content: block.content, indentLevel: 0, isChecked: block.isChecked,
@@ -266,13 +270,31 @@ public enum BlockEditing {
         return note.blocks.map(\.id) == orderBefore && note.blocks.map(\.column) == columnsBefore ? nil : note
     }
 
+    /// Several rows dragged together (the selected ones): they stay in their
+    /// order and go right before or after `targetID`, in that block's column.
+    /// Nil when nothing changes or the target is one of them.
+    public static func move(_ note: Note, blockIDs: [UUID], relativeTo targetID: UUID, placeAfter: Bool) -> Note? {
+        let ids = Set(blockIDs)
+        guard !ids.contains(targetID), let target = note.blocks.first(where: { $0.id == targetID }) else { return nil }
+        var moving = note.blocks.filter { ids.contains($0.id) }
+        guard !moving.isEmpty else { return nil }
+        for index in moving.indices { moving[index].column = target.column }
+        var ordered = note.blocks.filter { !ids.contains($0.id) }
+        guard let targetIndex = ordered.firstIndex(where: { $0.id == targetID }) else { return nil }
+        ordered.insert(contentsOf: moving, at: placeAfter ? targetIndex + 1 : targetIndex)
+        guard ordered.map(\.id) != note.blocks.map(\.id) || ordered.map(\.column) != note.blocks.map(\.column) else { return nil }
+        var updated = note
+        updated.blocks = renumbered(ordered)
+        return updated
+    }
+
     /// Inserts pasted paragraphs at `range` in block `blockID`.
     /// One paragraph is inserted inline; several split the block, with the
     /// first joining the text before the caret and the last the text after it.
     public static func paste(_ note: Note, blockID: UUID, range: Range<Int>, paragraphs: [PastedParagraph]) throws -> Result? {
         guard !paragraphs.isEmpty else { return nil }
-        // Pictures can't go inside a line of text: everything goes in below as blocks.
-        if paragraphs.contains(where: { $0.image != nil }) {
+        // Pictures and tables can't go inside a line of text: everything goes in below as blocks.
+        if paragraphs.contains(where: { $0.image != nil || $0.table != nil }) {
             return insertBlocks(note, paragraphs.map(block(from:)), relativeTo: blockID, placeAfter: true)
         }
         var note = note
@@ -323,15 +345,17 @@ public enum BlockEditing {
 
     /// A new block for a pasted paragraph (rank and column are set where it goes in).
     static func block(from paragraph: PastedParagraph) -> NoteBlock {
-        // An image block without its picture is just its caption.
-        let type = paragraph.type == .image && paragraph.image == nil ? .paragraph : paragraph.type
+        // An image block without its picture, or a table without its grid, is just its caption.
+        let type = (paragraph.type == .image && paragraph.image == nil) || (paragraph.type == .table && paragraph.table == nil)
+            ? .paragraph : paragraph.type
         return NoteBlock(
             type: type, rank: Rank.initial, content: paragraph.content,
             isChecked: type == .checklistItem && paragraph.isChecked,
             indentLevel: type.supportsIndent ? paragraph.indentLevel : 0,
             tag: paragraph.tag, detail: paragraph.detail ?? .empty,
             image: paragraph.image,
-            imageWidth: paragraph.image == nil ? nil : paragraph.imageWidth
+            imageWidth: paragraph.image == nil ? nil : paragraph.imageWidth,
+            table: type == .table ? paragraph.table : nil
         )
     }
 
@@ -362,11 +386,13 @@ public struct PastedParagraph: Equatable, Sendable, Codable {
     /// The picture of a copied image block, and the width it was shown at.
     public var image: NoteImage?
     public var imageWidth: Double?
+    /// The grid of a copied or pasted table (Markdown, HTML, a copied table block).
+    public var table: NoteTable?
 
     public init(
         type: BlockType = .paragraph, content: RichText, indentLevel: Int = 0, isChecked: Bool = false,
         tag: BlockTag? = nil, detail: RichText? = nil, image: NoteImage? = nil,
-        imageWidth: Double? = nil
+        imageWidth: Double? = nil, table: NoteTable? = nil
     ) {
         self.type = type
         self.content = content
@@ -376,5 +402,6 @@ public struct PastedParagraph: Equatable, Sendable, Codable {
         self.detail = detail
         self.image = image
         self.imageWidth = imageWidth
+        self.table = table
     }
 }

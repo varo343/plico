@@ -62,6 +62,7 @@ public final class SwiftDataExternalItemRepository: ExternalItemRepository {
             record.webUrlString = draft.webUrl?.absoluteString
             record.importRule = draft.importRule
             record.lastSyncedAt = syncedAt
+            record.detailsData = try draft.workItem?.encodedData()
         }
         try context.save()
         return summary
@@ -119,7 +120,9 @@ public final class SwiftDataExternalItemRepository: ExternalItemRepository {
             senderAddress: r.senderAddress, preview: r.preview, receivedAt: r.receivedAt,
             webUrl: r.webUrlString.flatMap(URL.init(string:)),
             isDismissedLocally: r.isDismissedLocally, isSeenLocally: r.isSeenLocally,
-            importRule: r.importRule, lastSyncedAt: r.lastSyncedAt
+            importRule: r.importRule, lastSyncedAt: r.lastSyncedAt,
+            // Unreadable details: the item is still shown, as a plain one.
+            workItem: r.detailsData.flatMap { try? WorkItemInfo.decode(from: $0) }
         )
     }
 }

@@ -85,7 +85,7 @@ struct DatePickerPanel: View {
                 .padding(.leading, 8)
             Spacer()
             Button { month = month.adding(months: -1) } label: {
-                Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold))
+                MotionIcon(symbol: "chevron.left", size: 11, weight: .semibold)
             }
             .buttonStyle(SNIconButtonStyle(shape: .rounded(Self.itemRadius)))
             .accessibilityLabel("Previous month")
@@ -96,7 +96,7 @@ struct DatePickerPanel: View {
             .hoverLabel("This month")
             .accessibilityLabel("This month")
             Button { month = month.adding(months: 1) } label: {
-                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+                MotionIcon(symbol: "chevron.right", size: 11, weight: .semibold)
             }
             .buttonStyle(SNIconButtonStyle(shape: .rounded(Self.itemRadius)))
             .accessibilityLabel("Next month")
@@ -161,18 +161,17 @@ private struct QuickRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: SNSpacing.xs) {
-                Image(systemName: icon).font(.system(size: 12)).frame(width: 18)
-                    .iconMotion(for: icon, on: isHovered)
+                SymbolGlyph(symbol: icon, active: isHovered).font(.system(size: 12)).frame(width: 18)
                 Text(title).font(.system(size: 13, weight: .medium))
                 Spacer()
                 if let trailing {
                     Text(trailing).font(.system(size: 11.5)).foregroundStyle(SNColor.textSecondary)
                 }
                 if isChecked {
-                    Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
+                    MotionIcon(symbol: "checkmark", size: 10, weight: .bold, onAppear: true)
                 }
             }
-            .foregroundStyle(isDestructive ? Color(nsColor: .systemRed) : SNColor.textPrimary)
+            .foregroundStyle(isDestructive ? SNColor.destructive : SNColor.textPrimary)
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
             .background(isHovered ? SNColor.borderSubtle.opacity(0.7) : .clear, in: RoundedRectangle(cornerRadius: radius))

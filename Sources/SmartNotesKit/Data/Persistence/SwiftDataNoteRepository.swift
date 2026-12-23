@@ -93,6 +93,7 @@ public final class SwiftDataNoteRepository: NoteRepository {
 
     public func deletePermanently(id: UUID) throws {
         guard let record = try record(id: id) else { return }
+        try deleteHistory(of: id)
         context.delete(record)
         try context.save()
     }
@@ -100,6 +101,7 @@ public final class SwiftDataNoteRepository: NoteRepository {
     @discardableResult
     public func emptyTrash() throws -> Int {
         let trashed = try context.fetch(descriptor(scope: .trashed, query: nil))
+        for record in trashed { try deleteHistory(of: record.id) }
         trashed.forEach(context.delete)
         try context.save()
         return trashed.count
@@ -113,10 +115,21 @@ public final class SwiftDataNoteRepository: NoteRepository {
     public func deleteAll() throws {
         // Deleted one by one so the cascade removes each note's blocks.
         try context.fetch(FetchDescriptor<NoteRecord>()).forEach(context.delete)
+        try context.fetch(FetchDescriptor<NoteVersionRecord>()).forEach(context.delete)
+        try context.fetch(FetchDescriptor<VersionImageRecord>()).forEach(context.delete)
+        try context.fetch(FetchDescriptor<SharedNoteRecord>()).forEach(context.delete)
         try context.save()
     }
 
     // MARK: - Private
+
+    /// A note deleted for good takes its versions with it (and its link to a
+    /// shared copy: the copy stays for the people it's shared with).
+    private func deleteHistory(of noteID: UUID) throws {
+        try context.fetch(FetchDescriptor<NoteVersionRecord>(predicate: #Predicate { $0.noteID == noteID })).forEach(context.delete)
+        try context.fetch(FetchDescriptor<VersionImageRecord>(predicate: #Predicate { $0.noteID == noteID })).forEach(context.delete)
+        try context.fetch(FetchDescriptor<SharedNoteRecord>(predicate: #Predicate { $0.noteID == noteID })).forEach(context.delete)
+    }
 
     private func record(id: UUID) throws -> NoteRecord? {
         var descriptor = FetchDescriptor<NoteRecord>(predicate: #Predicate { $0.id == id })
@@ -158,9 +171,11 @@ public final class SwiftDataNoteRepository: NoteRepository {
             let data = try block.content.encodedData()
             let detailData = block.detail.isEmpty ? nil : try block.detail.encodedData()
             let column = block.column == 0 ? nil : block.column
+            let page = block.page == 0 ? nil : block.page
             // An image block's picture, or a picture attached to a row.
             let image = block.image
             let imageWidth = image == nil ? nil : block.imageWidth
+            let tableData = block.type == .table ? try block.table?.encodedData() : nil
             if let blockRecord = existing.removeValue(forKey: block.id) {
                 if blockRecord.typeRaw != block.type.rawValue { blockRecord.typeRaw = block.type.rawValue }
                 if blockRecord.rank != block.rank { blockRecord.rank = block.rank }
@@ -170,7 +185,9 @@ public final class SwiftDataNoteRepository: NoteRepository {
                 if blockRecord.tagRaw != block.tag?.storageValue { blockRecord.tagRaw = block.tag?.storageValue }
                 if blockRecord.detailData != detailData { blockRecord.detailData = detailData }
                 if blockRecord.columnIndex != column { blockRecord.columnIndex = column }
+                if blockRecord.pageIndex != page { blockRecord.pageIndex = page }
                 if blockRecord.imageWidth != imageWidth { blockRecord.imageWidth = imageWidth }
+                if blockRecord.tableData != tableData { blockRecord.tableData = tableData }
                 // Compared by ID: reading the stored picture back just to compare it would be slow.
                 if blockRecord.imageID != image?.id {
                     blockRecord.imageID = image?.id
@@ -181,7 +198,7 @@ public final class SwiftDataNoteRepository: NoteRepository {
                     id: block.id, typeRaw: block.type.rawValue, rank: block.rank, contentData: data,
                     isChecked: block.isChecked, indentLevel: block.indentLevel, tagRaw: block.tag?.storageValue,
                     detailData: detailData, columnIndex: column, imageData: image?.data, imageID: image?.id,
-                    imageWidth: imageWidth
+                    imageWidth: imageWidth, tableData: tableData, pageIndex: page
                 )
                 context.insert(blockRecord)
                 blockRecord.note = record
@@ -207,24 +224,30 @@ public final class SwiftDataNoteRepository: NoteRepository {
         let blocks = try r.blocks.map { b in
             let content: RichText
             let detail: RichText
+            let table: NoteTable?
             do {
                 content = try RichText.decode(from: b.contentData)
                 detail = try b.detailData.map(RichText.decode(from:)) ?? .empty
+                table = try b.tableData.map(NoteTable.decode(from:))
             } catch {
                 // Surface instead of silently dropping the block's text.
                 throw PersistenceError.undecodableBlock(id: b.id, underlying: error)
             }
+            // Unknown type raw values degrade to paragraph; the text is kept.
+            var type = BlockType(rawValue: b.typeRaw) ?? .paragraph
+            if type == .table, table == nil { type = .paragraph }
             return NoteBlock(
                 id: b.id,
-                // Unknown type raw values degrade to paragraph; the text is kept.
-                type: BlockType(rawValue: b.typeRaw) ?? .paragraph,
+                type: type,
                 rank: b.rank, content: content, isChecked: b.isChecked, indentLevel: b.indentLevel,
                 // An unknown tag value is dropped; the block itself is kept.
                 tag: b.tagRaw.flatMap(BlockTag.init(storageValue:)),
                 detail: detail,
                 column: b.columnIndex ?? 0,
                 image: b.imageData.map { NoteImage(storedData: $0, id: b.imageID ?? b.id) },
-                imageWidth: b.imageWidth
+                imageWidth: b.imageWidth,
+                table: type == .table ? table : nil,
+                page: b.pageIndex ?? 0
             )
         }
         return Note(

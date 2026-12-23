@@ -802,3 +802,35 @@ private final class FakeDrag: NSObject, @MainActor NSDraggingInfo {
                 == [TextRun("ab"), TextRun("Release notes", link: URL(string: "https://example.com/notes")!)])
     }
 }
+
+/// A row picked by its grip, in the real editor.
+@MainActor
+@Suite(.serialized) struct RowSelectionHostingTests {
+    @Test func theSelectionDoesNotLingerWhenTheCaretMovesOn() async throws {
+        let h = try await EditorHarness.make(blocks: [(.heading1, RichText(plain: "Corey Create workflow")),
+                                                     (.paragraph, RichText(plain: "Create a diagram skeleton")),
+                                                     (.paragraph, RichText(plain: "Third"))])
+        let ids = h.editor.note.blocks.map(\.id)
+        h.editor.selectRow(ids[0])
+        await h.pump()
+        #expect(h.focused === h.textViews[0] && h.textViews[0].selectedRange() == NSRange(location: 0, length: 21))
+        #expect(h.editor.selectedRowIDs == [ids[0]])
+        // The text's own highlight is hidden: the grey row shows the selection.
+        #expect((h.textViews[0].selectedTextAttributes[.backgroundColor] as? NSColor) == .clear)
+
+        // Another row picked: the first one's text is no longer selected.
+        h.editor.selectRow(ids[1])
+        await h.pump()
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(h.textViews[0].selectedRange().length == 0)
+        #expect(h.editor.selectedRowIDs == [ids[1]])
+        #expect((h.textViews[0].selectedTextAttributes[.backgroundColor] as? NSColor) != .clear)
+
+        // Clicking into another row's text ends it, and nothing stays highlighted.
+        h.click(block: 2, at: 1)
+        await h.pump()
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(h.editor.selectedRowIDs.isEmpty)
+        #expect(h.textViews[1].selectedRange().length == 0)
+    }
+}

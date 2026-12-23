@@ -3,11 +3,14 @@ import Foundation
 /// Turns pasted Markdown (as written by chat assistants, docs and code editors)
 /// into blocks and marks: `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``,
 /// `[text](url)`, headings, lists, checklists and quotes. Escapes (`\*`) and
-/// HTML entities (`&amp;`) become the characters they stand for. Anything it
-/// doesn't understand is kept as literal text.
+/// HTML entities (`&amp;`) become the characters they stand for. Pipe tables
+/// become table blocks (see `MarkdownTable`). Anything it doesn't understand
+/// is kept as literal text.
 public enum MarkdownImport {
     /// `template` supplies the formatting at the caret (font, size, marks).
-    public static func paragraphs(_ string: String, template: TextRun = TextRun("")) -> [PastedParagraph] {
+    /// `headingOffset` lowers every heading by that many levels ("##" is
+    /// Heading 1 with an offset of 1: a file whose "#" is its title).
+    public static func paragraphs(_ string: String, template: TextRun = TextRun(""), headingOffset: Int = 0) -> [PastedParagraph] {
         var base = template
         base.text = ""
         base.link = nil
@@ -19,7 +22,10 @@ public enum MarkdownImport {
         let unit = indentUnit(lines)
         var result: [PastedParagraph] = []
         var fence: String?
-        for line in lines {
+        var index = 0
+        while index < lines.count {
+            let line = lines[index]
+            index += 1
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             // Fenced code: the fences go, the lines inside stay literal, in code style.
             if let open = fence {
@@ -37,8 +43,13 @@ public enum MarkdownImport {
                 fence = String(trimmed.prefix(3))
                 continue
             }
+            if let (table, count) = MarkdownTable.parse(lines, at: index - 1, base: base) {
+                result.append(PastedParagraph(type: .table, content: .empty, table: table))
+                index += count - 1
+                continue
+            }
             if isThematicBreak(trimmed) { continue }
-            result.append(paragraph(line, base: base, indentUnit: unit))
+            result.append(paragraph(line, base: base, indentUnit: unit, headingOffset: headingOffset))
         }
         return result
     }
@@ -52,6 +63,8 @@ public enum MarkdownImport {
             "\\[[^\\]\\n]+\\]\\([^)\\s]+\\)",
             "(?m)^\\s{0,3}#{1,6}\\s", "(?m)^\\s*[-*+]\\s+\\[[ xX]\\]\\s", "(?m)^\\s*[-*+]\\s+\\S",
             "(?m)^\\s*\\d{1,9}[.)]\\s+\\S", "(?m)^\\s{0,3}>\\s", "(?m)^\\s*```",
+            // A table's delimiter row: | --- | :---: |
+            "(?m)^\\s*\\|?\\s*:?-{3,}:?\\s*\\|",
             "&(?:amp|lt|gt|quot|apos|nbsp|#\\d+|#[xX][0-9a-fA-F]+);",
         ]
         return patterns.contains { string.range(of: $0, options: .regularExpression) != nil }
@@ -59,14 +72,14 @@ public enum MarkdownImport {
 
     // MARK: Blocks
 
-    private static func paragraph(_ line: String, base: TextRun, indentUnit: Int) -> PastedParagraph {
+    private static func paragraph(_ line: String, base: TextRun, indentUnit: Int, headingOffset: Int = 0) -> PastedParagraph {
         let leading = line.prefix { $0 == " " || $0 == "\t" }
         let width = leading.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
         let body = String(line.dropFirst(leading.count))
         let indent = min(width / max(indentUnit, 1), NoteBlock.maxIndentLevel)
 
         if let match = body.firstMatch(of: /^(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/) {
-            let level = match.1.count
+            let level = max(match.1.count - headingOffset, 1)
             let type: BlockType = level == 1 ? .heading1 : level == 2 ? .heading2 : .heading3
             return PastedParagraph(type: type, content: inline(String(match.2), base: base))
         }

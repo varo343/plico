@@ -3,7 +3,7 @@ import Observation
 
 /// State of the Outlook connection as shown in Mentions.
 public enum OutlookStatus: Equatable, Sendable {
-    /// No app registration yet (Settings ▸ Outlook).
+    /// No app registration yet (Settings ▸ Integrations ▸ Outlook).
     case notConfigured
     case disconnected
     case connecting
@@ -16,8 +16,23 @@ public enum OutlookStatus: Equatable, Sendable {
     case failed(String)
 }
 
+/// What the Mentions list shows.
+public enum MentionsSource: String, CaseIterable, Sendable {
+    case all, emails, workItems
+
+    public var title: String {
+        switch self {
+        case .all: "Everything"
+        case .emails: "Emails"
+        case .workItems: "User Stories"
+        }
+    }
+}
+
 /// Outlook connection, sync and the Mentions list. Read-only towards Outlook:
-/// nothing is ever sent, deleted, moved or marked read there.
+/// nothing is ever sent, deleted, moved or marked read there. The list also
+/// holds Azure DevOps work items (User Stories assigned to you or mentioning
+/// you), read from the mentions folder (see `MentionsFolder`).
 @MainActor
 @Observable
 public final class OutlookModel {
@@ -32,6 +47,21 @@ public final class OutlookModel {
     /// Outlook on the web, a flow); nil if they never did. See `MentionsFolder`.
     public private(set) var lastFolderCheckAt: Date?
     public var showsFolderMentions: Bool { lastFolderCheckAt != nil }
+    /// When work items last came in through the folder (`/storie` in Claude Code); nil if they never did.
+    public private(set) var lastWorkItemsCheckAt: Date?
+    public var showsWorkItems: Bool { lastWorkItemsCheckAt != nil }
+    /// Something came into Mentions since you last looked: the dot on its button.
+    public private(set) var hasNews = false
+    /// The items you had in front of you when you last looked at Mentions.
+    @ObservationIgnored private var noticed: Set<String>?
+    /// Emails, User Stories or both.
+    public var source: MentionsSource {
+        didSet {
+            guard source != oldValue else { return }
+            preferences.saveSource(source)
+            reloadItems()
+        }
+    }
 
     public var configuration: OutlookConfiguration {
         didSet {
@@ -77,6 +107,9 @@ public final class OutlookModel {
         self.scope = preferences.scope()
         self.account = preferences.account()
         self.lastFolderCheckAt = preferences.folderCheckedAt()
+        self.lastWorkItemsCheckAt = preferences.workItemsCheckedAt()
+        self.source = preferences.source()
+        self.noticed = preferences.noticedItems()
         if let account {
             status = .ready
             lastSyncAt = (try? integrationStates.state(provider: .outlook, accountId: account.id))?.lastSyncAt
@@ -96,11 +129,26 @@ public final class OutlookModel {
     /// Reads the mentions files waiting in the folder (on launch, on app
     /// activation and as soon as one is added).
     public func importMentionsFolder() {
-        guard let mentionsFolder,
-              let checkedAt = MentionsFolder.importFiles(in: mentionsFolder, into: repository, now: now()) else { return }
-        lastFolderCheckAt = max(lastFolderCheckAt ?? .distantPast, checkedAt)
-        preferences.saveFolderCheckedAt(lastFolderCheckAt)
+        guard let mentionsFolder else { return }
+        let result = MentionsFolder.importAll(in: mentionsFolder, into: repository, now: now())
+        guard result.mentionsCheckedAt != nil || result.workItemsCheckedAt != nil else { return }
+        if let checkedAt = result.mentionsCheckedAt {
+            lastFolderCheckAt = max(lastFolderCheckAt ?? .distantPast, checkedAt)
+            preferences.saveFolderCheckedAt(lastFolderCheckAt)
+        }
+        if let checkedAt = result.workItemsCheckedAt {
+            lastWorkItemsCheckAt = max(lastWorkItemsCheckAt ?? .distantPast, checkedAt)
+            preferences.saveWorkItemsCheckedAt(lastWorkItemsCheckAt)
+        }
         if isShowingSamples { showSamples(false) }
+        reloadItems()
+    }
+
+    /// Azure DevOps was checked (nil: disconnected): the work items in the list changed.
+    public func workItemsUpdated(checkedAt: Date?) {
+        lastWorkItemsCheckAt = checkedAt.map { max(lastWorkItemsCheckAt ?? .distantPast, $0) }
+        preferences.saveWorkItemsCheckedAt(lastWorkItemsCheckAt)
+        if lastWorkItemsCheckAt == nil, source == .workItems { source = .all }
         reloadItems()
     }
 
@@ -202,7 +250,12 @@ public final class OutlookModel {
     }
 
     /// A note with the subject, sender, a link back to Outlook and the preview.
+    /// For a work item: its number, state and sprint, a link back to Azure
+    /// DevOps, the mention or description, and a checklist line to start from.
     public func makeNote(from item: ExternalItem, rank: String) -> Note {
+        if item.workItem != nil {
+            return WorkItemsModel.note(for: nil, external: item, rank: rank, now: now())
+        }
         let sender = [item.senderName, item.senderAddress.map { "<\($0)>" }].compactMap { $0 }.joined(separator: " ")
         let date = item.receivedAt.formatted(date: .abbreviated, time: .shortened)
         var specs: [(BlockType, RichText)] = [(.paragraph, RichText(plain: "From \(sender.isEmpty ? "unknown sender" : sender) · \(date)"))]
@@ -232,16 +285,43 @@ public final class OutlookModel {
         if !show { reloadItems() }
     }
 
-    /// The signed-in account's messages and those from the mentions folder, newest first.
+    /// The signed-in account's messages and those from the mentions folder,
+    /// with the work items, newest first (finished work items last).
     private func reloadItems() {
         guard !isShowingSamples else { return }
         var accounts = account.map { [$0.id] } ?? []
         if showsFolderMentions { accounts.append(MentionsFolder.accountID) }
-        items = accounts
+        let emails = source == .workItems ? [] : accounts
             .flatMap { (try? repository.items(provider: .outlook, accountId: $0, includeDismissed: false)) ?? [] }
             .filter { $0.importRule == scope.rawValue }
-            .sorted { $0.receivedAt > $1.receivedAt }
+        let workItems = source == .emails || !showsWorkItems ? []
+            : (try? repository.items(provider: .azureDevOps, accountId: MentionsFolder.workItemsAccountID, includeDismissed: false)) ?? []
+        items = (emails + workItems).sorted { a, b in
+            let aDone = a.workItem?.isDone == true
+            let bDone = b.workItem?.isDone == true
+            return aDone != bDone ? bDone : a.receivedAt > b.receivedAt
+        }
         if let selectedItemID, !items.contains(where: { $0.id == selectedItemID }) { self.selectedItemID = nil }
+        updateNews()
+    }
+
+    // MARK: News
+
+    /// You looked at Mentions: what is there now isn't news any more.
+    public func markNoticed() {
+        guard !isShowingSamples else { return }
+        let keys = Set(items.map(\.dedupeKey.storageKey))
+        if let noticed, keys.isSubset(of: noticed) { hasNews = false; return }
+        noticed = (noticed ?? []).union(keys)
+        preferences.saveNoticedItems(noticed)
+        hasNews = false
+    }
+
+    private func updateNews() {
+        guard !isShowingSamples else { hasNews = false; return }
+        // The first time, what is already there counts as seen: no dot for the old list.
+        guard let noticed else { markNoticed(); return }
+        hasNews = items.contains { !noticed.contains($0.dedupeKey.storageKey) }
     }
 
     static func sampleItems(scope: OutlookImportScope, now: Date = .now) -> [ExternalItem] {
@@ -275,6 +355,14 @@ public final class OutlookPreferences: @unchecked Sendable {
     func account() -> OutlookAccount? { decode("SmartNotes.Outlook.Account") }
     func folderCheckedAt() -> Date? { defaults.object(forKey: "SmartNotes.Outlook.FolderCheckedAt") as? Date }
     func saveFolderCheckedAt(_ value: Date?) { defaults.set(value, forKey: "SmartNotes.Outlook.FolderCheckedAt") }
+    func workItemsCheckedAt() -> Date? { defaults.object(forKey: "SmartNotes.AzureDevOps.CheckedAt") as? Date }
+    func saveWorkItemsCheckedAt(_ value: Date?) { defaults.set(value, forKey: "SmartNotes.AzureDevOps.CheckedAt") }
+    func noticedItems() -> Set<String>? {
+        (defaults.array(forKey: "Plico.Mentions.Noticed") as? [String]).map(Set.init)
+    }
+    func saveNoticedItems(_ value: Set<String>?) { defaults.set(value.map { Array($0) }, forKey: "Plico.Mentions.Noticed") }
+    func source() -> MentionsSource { defaults.string(forKey: "SmartNotes.Mentions.Source").flatMap(MentionsSource.init(rawValue:)) ?? .all }
+    func saveSource(_ value: MentionsSource) { defaults.set(value.rawValue, forKey: "SmartNotes.Mentions.Source") }
     func saveAccount(_ value: OutlookAccount?) {
         if let value { encode(value, "SmartNotes.Outlook.Account") } else { defaults.removeObject(forKey: "SmartNotes.Outlook.Account") }
     }

@@ -11,19 +11,45 @@ public final class AppDependencies {
     public let settings: SettingsStore
     public let outlookSession: OutlookSession
     public let outlookPreferences: OutlookPreferences
+    /// Each note's version history.
+    public let history: NoteHistoryRepository
+    /// Which notes are shared on Plico Cloud, and what the server last had.
+    public let sharedNotes: SharedNoteLinkRepository
+    public let cloudPreferences: CloudPreferences
+    /// Plico Cloud's session (the Keychain; in memory for tests and demos).
+    public let cloudTokens: TokenStore
+    /// How Plico Cloud is reached (tests talk to a fake server).
+    public var cloudTransport: HTTPTransport = URLSessionTransport()
+    public var cloudSocket: (URL) -> RealtimeSocket = { URLSessionRealtimeSocket(url: $0) }
+    /// How soon a shared note's changes go out, and how often Plico checks for others'.
+    public var cloudPushDelay: Duration = .seconds(1)
+    public var cloudPollInterval: Duration = .seconds(60)
+    public let azureDevOpsPreferences: AzureDevOpsPreferences
+    /// The Azure DevOps personal access token (the Keychain; in memory for tests and demos).
+    public let azureDevOpsTokens: TokenStore
+    public var azureDevOpsTransport: HTTPTransport = URLSessionTransport()
+    public var azureDevOpsPollInterval: Duration = .seconds(600)
     public let isInMemory: Bool
     /// Reads the titles of pasted links. Only the real store goes online for
     /// them: tests and demos stay offline.
     public var linkTitles: (any LinkTitleFetching)?
 
     public init(modelContainer: ModelContainer, settings: SettingsStore, isInMemory: Bool,
-                outlookSession: OutlookSession? = nil, outlookPreferences: OutlookPreferences = OutlookPreferences()) {
+                outlookSession: OutlookSession? = nil, outlookPreferences: OutlookPreferences = OutlookPreferences(),
+                cloudPreferences: CloudPreferences = CloudPreferences(), cloudTokens: TokenStore? = nil,
+                azureDevOpsPreferences: AzureDevOpsPreferences = AzureDevOpsPreferences(), azureDevOpsTokens: TokenStore? = nil) {
         self.modelContainer = modelContainer
         // Saves are explicit (autosave debounce lives in the editor layer).
         modelContainer.mainContext.autosaveEnabled = false
         self.notes = SwiftDataNoteRepository(container: modelContainer)
         self.externalItems = SwiftDataExternalItemRepository(container: modelContainer)
         self.integrationStates = SwiftDataIntegrationStateRepository(container: modelContainer)
+        self.history = SwiftDataNoteHistoryRepository(container: modelContainer)
+        self.sharedNotes = SwiftDataSharedNoteLinkRepository(container: modelContainer)
+        self.cloudPreferences = cloudPreferences
+        self.cloudTokens = cloudTokens ?? KeychainTokenStore(service: "local.plico.cloud")
+        self.azureDevOpsPreferences = azureDevOpsPreferences
+        self.azureDevOpsTokens = azureDevOpsTokens ?? KeychainTokenStore(service: "local.plico.azuredevops")
         self.settings = settings
         self.isInMemory = isInMemory
         self.outlookSession = outlookSession ?? OutlookSession(tokenStore: KeychainTokenStore())
@@ -60,7 +86,11 @@ public final class AppDependencies {
             settings: UserDefaultsSettingsStore(defaults: defaults),
             isInMemory: true,
             outlookSession: OutlookSession(tokenStore: InMemoryTokenStore()),
-            outlookPreferences: OutlookPreferences(defaults: defaults)
+            outlookPreferences: OutlookPreferences(defaults: defaults),
+            cloudPreferences: CloudPreferences(defaults: defaults),
+            cloudTokens: InMemoryTokenStore(),
+            azureDevOpsPreferences: AzureDevOpsPreferences(defaults: defaults),
+            azureDevOpsTokens: InMemoryTokenStore()
         )
         if seedSampleData {
             for note in SampleData.notes(now: now) {
